@@ -77,9 +77,26 @@ npm test
 
 ## Deploying
 
+Merging to `main` deploys. `.github/workflows/deploy.yml` runs the three checks and, only if
+they pass, `wrangler deploy` — so a red test can't ship. Watch it under the repo's **Actions**
+tab.
+
+It needs one repository secret, under **Settings → Secrets and variables → Actions**:
+
+| Secret | Where it comes from |
+| --- | --- |
+| `CLOUDFLARE_API_TOKEN` | Cloudflare dashboard → My Profile → API Tokens → Create Token → **Edit Cloudflare Workers** template |
+| `CLOUDFLARE_ACCOUNT_ID` | Only if the token can see more than one Cloudflare account; with a single account wrangler works it out |
+
+To deploy by hand instead — or before the secret exists:
+
 ```sh
 npm run deploy
 ```
+
+Migrations are not run by the workflow. They're one-time and ordered, and re-running them on
+every push would fail the job on a duplicate column. Run them yourself as below; the deployed
+app checks `/api/health` and shows a banner naming any it's still missing.
 
 ### Database migrations
 

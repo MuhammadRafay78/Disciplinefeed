@@ -1,0 +1,44 @@
+# Deploys to Cloudflare when main changes, so shipping is a merge rather than a terminal.
+#
+# Needs one repository secret: CLOUDFLARE_API_TOKEN, made from Cloudflare's
+# "Edit Cloudflare Workers" template. CLOUDFLARE_ACCOUNT_ID is only needed if the
+# token can see more than one account; with a single account wrangler works it out.
+#
+# Migrations are deliberately NOT run here. They are one-time, ordered, and meant to go in
+# right before the code that needs them; re-running them on every push would fail the job on
+# a duplicate column. The app checks /api/health and shows a banner naming any it still needs.
+
+name: Deploy
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+# Never let two deploys overlap, and never cancel one half-way to production.
+concurrency:
+  group: deploy-main
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+
+      # The same three checks CI runs. They gate the deploy, so a red test cannot ship.
+      - run: npm run typecheck
+      - run: npm run check:client
+      - run: npm test
+
+      # The repo's own pinned wrangler, not a third-party action, so what deploys is the
+      # version the tests ran against.
+      - run: npx wrangler deploy
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}

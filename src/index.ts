@@ -10,8 +10,8 @@ import {
 import { likePattern, scoreArticle } from "./discover";
 import { findSubstackPublicationsForTopic } from "./discoverSources";
 import { buildOpml, type OpmlFeed } from "./opml";
-import { decodeCursor, encodeCursor } from "./pagination";
-import { shapeExcerpt } from "./search";
+import { decodeCursor, decodeOffsetCursor, encodeCursor, encodeOffsetCursor } from "./pagination";
+import { ftsQuery, MATCH_CLOSE, MATCH_OPEN } from "./search";
 import { chunk, MAX_IDS_PER_STATEMENT, placeholders } from "./sql";
 import {
   cleanScriptTitle,
@@ -57,6 +57,7 @@ const REQUIRED_SCHEMA: Array<{ migration: string; table: string; column?: string
   { migration: "0011_article_full_text.sql", table: "articles", column: "full_text" },
   { migration: "0012_podcasts.sql", table: "feeds", column: "kind" },
   { migration: "0012_podcasts.sql", table: "articles", column: "transcript_status" },
+  { migration: "0013_search.sql", table: "articles_fts" },
 ];
 
 app.get("/api/health", async (c) => {
@@ -155,11 +156,14 @@ app.post("/api/refresh", async (c) => {
   return c.json(result);
 });
 
-const SEARCH_EXCERPT_LEAD = 70;
-const SEARCH_EXCERPT_LENGTH = 220;
-
 const ARTICLE_LIST_COLUMNS =
   "a.id, a.feed_id, a.title, a.url, a.author, a.published_at, a.summary, a.is_read, a.is_saved, a.progress, a.sort_at, f.title AS feed_title";
+
+// bm25 weights per indexed column: a hit in the title says far more about an article than one
+// buried in a two-hour transcript. Lower is better, so these sort ascending.
+const BM25_WEIGHTS = "10.0, 3.0, 1.0";
+// Tokens of body text to show around a match. Roughly a line and a half.
+const SNIPPET_TOKENS = 24;
 
 app.get("/api/articles", async (c) => {
   const feedId = c.req.query("feed_id");
@@ -170,8 +174,21 @@ app.get("/api/articles", async (c) => {
   const cursor = c.req.query("cursor");
   const limit = Math.min(Number(c.req.query("limit") ?? 30) || 30, 100);
 
+  // A search is ranked by relevance, so it can't use the (sort_at, id) keyset the date-ordered
+  // list pages by; it counts off an offset instead.
+  const match = search ? ftsQuery(search) : null;
+  const searching = Boolean(search);
+  if (searching && match === null) {
+    // Punctuation only: nothing to look for. Showing everything would read as a broken search.
+    return c.json({ articles: [], nextCursor: null, maxId: cursor ? undefined : 0 });
+  }
+
   const conditions: string[] = [];
   const params: unknown[] = [];
+  if (match !== null) {
+    conditions.push("articles_fts MATCH ?");
+    params.push(match);
+  }
   if (feedId) {
     conditions.push("a.feed_id = ?");
     params.push(Number(feedId));
@@ -179,54 +196,48 @@ app.get("/api/articles", async (c) => {
   if (unread === "true") conditions.push("a.is_read = 0");
   if (savedOnly === "true") conditions.push("a.is_saved = 1");
   if (inProgress) conditions.push("a.progress > 0.02 AND a.progress < 0.95");
-  // Rows not yet backfilled have no content_text; until then their HTML stands in.
-  if (search) {
-    const pattern = likePattern(search);
-    conditions.push(
-      `(a.title LIKE ? ESCAPE '\\' OR a.summary LIKE ? ESCAPE '\\' OR a.author LIKE ? ESCAPE '\\'
-        OR COALESCE(a.content_text, a.content_html) LIKE ? ESCAPE '\\')`,
-    );
-    params.push(pattern, pattern, pattern, pattern);
-  }
+
+  let offset = 0;
   if (cursor && !inProgress) {
-    const decoded = decodeCursor(cursor);
-    if (!decoded) return c.json({ error: "Invalid cursor" }, 400);
-    conditions.push("(a.sort_at, a.id) < (?, ?)");
-    params.push(decoded.sortAt, decoded.id);
+    if (searching) {
+      const decoded = decodeOffsetCursor(cursor);
+      if (decoded === null) return c.json({ error: "Invalid cursor" }, 400);
+      offset = decoded;
+    } else {
+      const decoded = decodeCursor(cursor);
+      if (!decoded) return c.json({ error: "Invalid cursor" }, 400);
+      conditions.push("(a.sort_at, a.id) < (?, ?)");
+      params.push(decoded.sortAt, decoded.id);
+    }
   }
 
   const where = conditions.length ? `WHERE ${conditions.join(" AND ")}` : "";
-  const orderBy = inProgress ? "a.progress_updated_at DESC" : "a.sort_at DESC, a.id DESC";
-  // For searches, also return the stretch of body text around the first match. SQLite's lower()
-  // only folds ASCII, so positions in lower(text) and text line up.
-  const windowStart = `max(1, instr(lower(a.content_text), ?) - ${SEARCH_EXCERPT_LEAD})`;
-  const excerptColumns = search
-    ? `, CASE WHEN instr(lower(a.content_text), ?) > 0
-         THEN substr(a.content_text, ${windowStart}, ${SEARCH_EXCERPT_LENGTH}) END AS match_excerpt,
-       ${windowStart} AS excerpt_start,
-       length(a.content_text) AS text_length`
+  const orderBy = searching
+    ? `bm25(articles_fts, ${BM25_WEIGHTS})`
+    : inProgress
+      ? "a.progress_updated_at DESC"
+      : "a.sort_at DESC, a.id DESC";
+  // FTS5 marks the matched words itself, which a LIKE on the raw query can't: a search for
+  // "compounds" matches "compounding", and the markers land on the word that actually hit.
+  const from = searching
+    ? "FROM articles_fts JOIN articles a ON a.id = articles_fts.rowid JOIN feeds f ON f.id = a.feed_id"
+    : "FROM articles a JOIN feeds f ON f.id = a.feed_id";
+  const excerptColumns = searching
+    ? `, snippet(articles_fts, 2, ?, ?, '…', ${SNIPPET_TOKENS}) AS match_excerpt`
     : "";
-  // Fold only A–Z, exactly like SQLite's lower(), so the term and lower(text) agree character for
-  // character (JavaScript's toLowerCase would also fold non-ASCII letters SQLite leaves alone).
-  const term = search?.replace(/[A-Z]/g, (ch) => ch.toLowerCase());
-  const selectParams = term ? [term, term, term] : [];
+  const selectParams = searching ? [MATCH_OPEN, MATCH_CLOSE] : [];
+
   const query = `
     SELECT ${ARTICLE_LIST_COLUMNS}${excerptColumns}
-    FROM articles a
-    JOIN feeds f ON f.id = a.feed_id
+    ${from}
     ${where}
     ORDER BY ${orderBy}
-    LIMIT ?
+    LIMIT ?${searching ? " OFFSET ?" : ""}
   `;
   params.push(limit + 1);
+  if (searching) params.push(offset);
 
-  type Row = Record<string, unknown> & {
-    id: number;
-    sort_at: string;
-    match_excerpt?: string | null;
-    excerpt_start?: number;
-    text_length?: number;
-  };
+  type Row = Record<string, unknown> & { id: number; sort_at: string; match_excerpt?: string | null };
   const listStmt = c.env.DB.prepare(query).bind(...selectParams, ...params);
   // The first page also reports the newest article id that existed when the list was loaded,
   // so "mark all as read" can't sweep up articles a refresh delivered after the user looked.
@@ -236,17 +247,16 @@ app.get("/api/articles", async (c) => {
   const results = listResult.results as Row[];
   const hasMore = results.length > limit;
   const page = hasMore ? results.slice(0, limit) : results;
-  if (search) {
-    for (const row of page) {
-      if (row.match_excerpt) row.match_excerpt = shapeExcerpt(row.match_excerpt, row.excerpt_start!, row.text_length!);
-      delete row.excerpt_start;
-      delete row.text_length;
-    }
-  }
   const last = page[page.length - 1];
   // A row without sort_at (written by the previous deploy, awaiting backfill) sorts last; treat it
   // as the end of the list rather than encode a cursor that can't be compared.
-  const nextCursor = hasMore && !inProgress && last.sort_at ? encodeCursor(last.sort_at, last.id) : null;
+  const nextCursor = !hasMore
+    ? null
+    : searching
+      ? encodeOffsetCursor(offset + limit)
+      : !inProgress && last.sort_at
+        ? encodeCursor(last.sort_at, last.id)
+        : null;
   const maxId = maxResult ? ((maxResult.results[0]?.max_id as number | null) ?? 0) : undefined;
   return c.json({ articles: page, nextCursor, maxId });
 });

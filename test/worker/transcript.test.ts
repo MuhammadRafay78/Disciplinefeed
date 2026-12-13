@@ -7,6 +7,7 @@ import {
   parseCaptions,
   pickCaptionTrack,
 } from "../../src/transcript.ts";
+import { sanitizeHtml } from "../../src/parse.ts";
 import {
   channelIdFromPage,
   fetchTranscript,
@@ -126,7 +127,10 @@ test("paragraphsFrom breaks on a pause in the audio", () => {
     { start: 6, duration: 1, text: "the second lesson" },
     { start: 7, duration: 1, text: "is about focus" },
   ]);
-  expect(paragraphs).toEqual(["he started with nothing and built it anyway", "the second lesson is about focus"]);
+  expect(paragraphs).toEqual([
+    { text: "he started with nothing and built it anyway", start: 0 },
+    { text: "the second lesson is about focus", start: 6 },
+  ]);
 });
 
 test("paragraphsFrom drops the repeated overlap auto-captions produce", () => {
@@ -134,7 +138,7 @@ test("paragraphsFrom drops the repeated overlap auto-captions produce", () => {
     { start: 0, duration: 1, text: "the thing about discipline" },
     { start: 1, duration: 1, text: "about discipline is that it compounds" },
   ]);
-  expect(paragraphs).toEqual(["the thing about discipline is that it compounds"]);
+  expect(paragraphs).toEqual([{ text: "the thing about discipline is that it compounds", start: 0 }]);
 });
 
 test("paragraphsFrom splits a long unbroken stretch so it stays readable", () => {
@@ -146,8 +150,20 @@ test("paragraphsFrom splits a long unbroken stretch so it stays readable", () =>
   const paragraphs = paragraphsFrom(segments);
   expect(paragraphs.length).toBeGreaterThan(1);
   for (const paragraph of paragraphs) {
-    expect(paragraph.split(" ").length).toBeLessThan(140);
+    expect(paragraph.text.split(" ").length).toBeLessThan(140);
   }
+  // Each one points at where it actually starts, in order.
+  const starts = paragraphs.map((p) => p.start);
+  expect(starts[0]).toBe(0);
+  expect([...starts].sort((a, b) => a - b)).toEqual(starts);
+});
+
+test("a paragraph's start is whole seconds, from the first caption kept", () => {
+  const paragraphs = paragraphsFrom([
+    { start: 12.84, duration: 1, text: "halfway through a second" },
+    { start: 20, duration: 1, text: "after a long pause" },
+  ]);
+  expect(paragraphs.map((p) => p.start)).toEqual([12, 20]);
 });
 
 test("paragraphsFrom handles an empty transcript", () => {
@@ -296,8 +312,9 @@ test("fetchTranscript turns a video's captions into readable paragraphs", async 
     }),
     "vid123",
   );
-  expect(transcript.html).toContain("<p>he read everything</p>");
-  expect(transcript.html).toContain("<p>that is the lesson</p>");
+  expect(transcript.html).toContain('<p data-t="0">he read everything</p>');
+  // The second paragraph starts six seconds in, which is what links back to that moment.
+  expect(transcript.html).toContain('<p data-t="6">that is the lesson</p>');
   expect(transcript.automatic).toBe(true);
 });
 
@@ -320,4 +337,14 @@ test("fetchTranscript reports why a transcript is unavailable rather than failin
   }
   expect(blocked).toBeInstanceOf(TranscriptUnavailable);
   expect((blocked as TranscriptUnavailable).reason).toBe("blocked");
+});
+
+test("the sanitizer keeps data-t, which the reader needs to build the link", async () => {
+  const transcript = buildTranscript(
+    [{ start: 0, duration: 1, text: "first" }, { start: 90, duration: 1, text: "second" }],
+    { automatic: false },
+  )!;
+  const clean = await sanitizeHtml(transcript.html);
+  expect(clean).toContain('data-t="0"');
+  expect(clean).toContain('data-t="90"');
 });

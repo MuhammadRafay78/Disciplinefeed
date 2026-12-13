@@ -153,9 +153,10 @@ test("the backfill turns captions into a readable transcript", async () => {
 
   const episode = await db.prepare("SELECT content_html, content_text, transcript_status FROM articles WHERE id = 1").first<any>();
   expect(episode.transcript_status).toBe("ok");
-  expect(episode.content_html).toContain("<p>he read every biography he could find</p>");
-  // A pause in the audio became a paragraph break.
-  expect(episode.content_html).toContain("<p>and that is the whole lesson</p>");
+  expect(episode.content_html).toContain('<p data-t="0">he read every biography he could find</p>');
+  // A pause in the audio became a paragraph break, and the new paragraph carries where it starts,
+  // so the reader can link back to that moment.
+  expect(episode.content_html).toContain('<p data-t="6">and that is the whole lesson</p>');
   expect(episode.content_text).toContain("he read every biography");
 });
 

@@ -161,32 +161,45 @@ function dropRepeatedOverlap(previous: string, next: string): string {
   return next;
 }
 
-export function paragraphsFrom(segments: CaptionSegment[]): string[] {
-  const paragraphs: string[] = [];
+export interface TranscriptParagraph {
+  text: string;
+  /** Seconds into the video that this paragraph starts, for linking back to the moment. */
+  start: number;
+}
+
+export function paragraphsFrom(segments: CaptionSegment[]): TranscriptParagraph[] {
+  const paragraphs: TranscriptParagraph[] = [];
   let current: string[] = [];
+  let currentStart = 0;
   let words = 0;
   let previousEnd: number | null = null;
   let previousText = "";
+
+  const flush = () => {
+    const text = current.join(" ").replace(/\s+/g, " ").trim();
+    if (text) paragraphs.push({ text, start: currentStart });
+    current = [];
+    words = 0;
+  };
 
   for (const segment of segments) {
     const gap = previousEnd === null ? 0 : segment.start - previousEnd;
     const text = previousText ? dropRepeatedOverlap(previousText, segment.text) : segment.text;
     if (text) {
       // A real pause, or a paragraph that has run long, ends the current one.
-      if (current.length > 0 && (gap >= PARAGRAPH_GAP_SECONDS || words >= MAX_PARAGRAPH_WORDS)) {
-        paragraphs.push(current.join(" "));
-        current = [];
-        words = 0;
-      }
+      if (current.length > 0 && (gap >= PARAGRAPH_GAP_SECONDS || words >= MAX_PARAGRAPH_WORDS)) flush();
+      // The first caption kept decides where the paragraph starts, so the link lands on the
+      // sentence you can see rather than a little before it.
+      if (current.length === 0) currentStart = Math.max(0, Math.floor(segment.start));
       current.push(text);
       words += text.split(" ").length;
       previousText = text;
     }
     previousEnd = segment.start + segment.duration;
   }
-  if (current.length > 0) paragraphs.push(current.join(" "));
+  flush();
 
-  return paragraphs.map((p) => p.replace(/\s+/g, " ").trim()).filter(Boolean);
+  return paragraphs;
 }
 
 function escapeHtml(value: string): string {
@@ -203,7 +216,7 @@ export interface Transcript {
 export function buildTranscript(segments: CaptionSegment[], options: { automatic: boolean; watchUrl?: string }): Transcript | null {
   const paragraphs = paragraphsFrom(segments);
   if (paragraphs.length === 0) return null;
-  const text = paragraphs.join("\n\n");
+  const text = paragraphs.map((p) => p.text).join("\n\n");
   const parts: string[] = [];
   if (options.automatic) {
     // Said once, at the top, so a mangled name later isn't a surprise.
@@ -211,7 +224,9 @@ export function buildTranscript(segments: CaptionSegment[], options: { automatic
       '<p class="transcript-note"><em>Auto-generated captions: no speaker labels, and names are often misspelled.</em></p>',
     );
   }
-  parts.push(...paragraphs.map((paragraph) => `<p>${escapeHtml(paragraph)}</p>`));
+  // data-t is the paragraph's place in the episode. The reader turns it into a link to that
+  // second of the video; stored as plain seconds so nothing has to parse a formatted time.
+  parts.push(...paragraphs.map((p) => `<p data-t="${p.start}">${escapeHtml(p.text)}</p>`));
   return {
     html: parts.join("\n"),
     text,

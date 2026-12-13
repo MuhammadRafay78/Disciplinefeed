@@ -60,6 +60,7 @@ const els = {
   filteredEmptyTitle: document.getElementById("filteredEmptyTitle"),
   filteredEmptyBody: document.getElementById("filteredEmptyBody"),
   refreshAllBtn: document.getElementById("refreshAllBtn"),
+  sidebarToggleBtn: document.getElementById("sidebarToggleBtn"),
   readerPane: document.getElementById("readerPane"),
   readerEmpty: document.getElementById("readerEmpty"),
   reader: document.getElementById("reader"),
@@ -2464,6 +2465,7 @@ const DEFAULT_PREFS = {
   prompterWpm: SPEAKING_WORDS_PER_MINUTE,
   prompterSize: window.innerWidth < 600 ? 34 : 44,
   prompterMirror: false,
+  sidebarCollapsed: false,
 };
 
 function readPrefs() {
@@ -2487,6 +2489,14 @@ function applyPrefs(prefs) {
   });
   if (prefs.font === "sans") root.dataset.readerFont = "sans";
   else delete root.dataset.readerFont;
+
+  const collapsed = prefs.sidebarCollapsed === true;
+  if (collapsed) root.dataset.sidebar = "collapsed";
+  else delete root.dataset.sidebar;
+  els.sidebarToggleBtn.textContent = collapsed ? "»" : "«";
+  els.sidebarToggleBtn.title = `${collapsed ? "Expand" : "Collapse"} sidebar ([)`;
+  els.sidebarToggleBtn.setAttribute("aria-label", `${collapsed ? "Expand" : "Collapse"} sidebar`);
+  els.sidebarToggleBtn.setAttribute("aria-expanded", String(!collapsed));
   root.style.setProperty("--reader-font-size", `${prefs.textSize}px`);
 
   els.textSizeValue.textContent = `${prefs.textSize}px`;
@@ -2507,6 +2517,12 @@ function updatePrefs(change) {
   }
   applyPrefs(prefs);
 }
+
+function toggleSidebar() {
+  updatePrefs({ sidebarCollapsed: !readPrefs().sidebarCollapsed });
+}
+
+els.sidebarToggleBtn.addEventListener("click", toggleSidebar);
 
 function stepTextSize(direction) {
   const current = readPrefs().textSize;
@@ -2819,6 +2835,7 @@ document.addEventListener("keydown", (e) => {
     m: inReader(toggleRead),
     r: refreshAll,
     A: markAllRead,
+    "[": toggleSidebar,
     "?": openShortcuts,
     "/": () => {
       if (state.view !== "feed") setFilter(state.feedId, state.filter);

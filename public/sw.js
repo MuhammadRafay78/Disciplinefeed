@@ -8,7 +8,7 @@
 const VERSION = "v1";
 // The shell carries its own version so changing a precached asset (an icon, say) refreshes it
 // without dropping the data cache, which is what someone offline is actually reading from.
-const SHELL_VERSION = "v2";
+const SHELL_VERSION = "v3";
 const SHELL_CACHE = `df-shell-${SHELL_VERSION}`;
 const DATA_CACHE = `df-data-${VERSION}`;
 const FONT_CACHE = `df-fonts-${VERSION}`;

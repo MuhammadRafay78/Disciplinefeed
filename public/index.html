@@ -48,7 +48,10 @@
           </span>
           <h1>DisciplineFeed</h1>
         </div>
-        <button id="refreshAllBtn" class="icon-btn" title="Refresh all feeds (r)">⟳</button>
+        <div class="sidebar-header-actions">
+          <button id="refreshAllBtn" class="icon-btn" title="Refresh all feeds (r)">⟳</button>
+          <button id="sidebarToggleBtn" class="icon-btn sidebar-toggle" type="button" title="Collapse sidebar ([)" aria-label="Collapse sidebar" aria-expanded="true">«</button>
+        </div>
       </div>
 
       <form id="addFeedForm" class="add-feed-form">
@@ -362,6 +365,7 @@
         <dt><kbd>m</kbd></dt><dd>Mark read / unread</dd>
         <dt><kbd>/</kbd></dt><dd>Search</dd>
         <dt><kbd>r</kbd></dt><dd>Refresh all feeds</dd>
+        <dt><kbd>[</kbd></dt><dd>Collapse / expand the sidebar</dd>
         <dt><kbd>Shift</kbd> + <kbd>A</kbd></dt><dd>Mark all as read</dd>
         <dt><kbd>g</kbd> then <kbd>a</kbd> / <kbd>u</kbd> / <kbd>s</kbd> / <kbd>l</kbd> / <kbd>d</kbd> / <kbd>f</kbd> / <kbd>p</kbd></dt><dd>Go to All / Unread / Saved / My List / Discover / For you / Podcasts</dd>
         <dt><kbd>Esc</kbd></dt><dd>Close / leave search</dd>

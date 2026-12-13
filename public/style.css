@@ -1528,6 +1528,160 @@ body.prompter-open { overflow: hidden; }
   .reader { padding: 40px 32px 80px; }
 }
 
+
+/* --- For you: suggested authors, and the taste profile they come from --- */
+.foryou-pane {
+  grid-column: 2 / -1;
+  overflow-y: auto;
+  background: var(--panel-bg);
+  padding: 40px 44px 80px;
+}
+.foryou-pane > * { max-width: 720px; }
+
+.foryou-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+  margin-bottom: 22px;
+}
+.foryou-header h2 { font-size: 22px; margin: 0; }
+/* .list-meta is capped for the article-list header, where it shares a line with the title; here it
+   has the row to itself. */
+.foryou-header .list-meta { margin: 4px 0 0; max-width: none; white-space: normal; }
+
+.taste-card {
+  border: 1px solid var(--border-soft);
+  border-radius: var(--radius);
+  background: var(--panel-bg-raised);
+  padding: 18px 20px;
+  margin-bottom: 26px;
+  box-shadow: var(--shadow);
+}
+.taste-card-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.taste-card-head h3 {
+  margin: 0;
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--text-muted);
+}
+.taste-explain {
+  width: 20px;
+  height: 20px;
+  flex: 0 0 auto;
+  border: 1px solid var(--border);
+  border-radius: 50%;
+  background: none;
+  color: var(--text-faint);
+  font-size: 11px;
+  line-height: 1;
+  cursor: pointer;
+}
+.taste-explain:hover { color: var(--accent); border-color: var(--accent); }
+.taste-explain-text {
+  margin: 12px 0 0;
+  font-size: 13px;
+  line-height: 1.6;
+  color: var(--text-muted);
+  border-left: 2px solid var(--border);
+  padding-left: 12px;
+}
+.taste-counts { margin: 10px 0 14px; font-size: 13px; color: var(--text-faint); }
+.taste-terms { display: flex; flex-wrap: wrap; gap: 7px; }
+/* --strength (0.35-1) scales a term's prominence by its weight in the profile. */
+.taste-term {
+  padding: 4px 11px;
+  border-radius: 999px;
+  font-size: 13px;
+  background: color-mix(in srgb, var(--accent-bg) calc(var(--strength, 1) * 100%), transparent);
+  color: var(--text);
+  border: 1px solid color-mix(in srgb, var(--accent) calc(var(--strength, 1) * 45%), transparent);
+  font-weight: calc(400 + var(--strength, 1) * 200);
+}
+.taste-feeds { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 14px; }
+.taste-feeds-label { font-size: 12px; color: var(--text-faint); }
+.taste-feed {
+  border: none;
+  background: none;
+  padding: 0;
+  font: inherit;
+  font-size: 13px;
+  color: var(--accent);
+  cursor: pointer;
+  text-decoration: underline;
+  text-decoration-color: transparent;
+}
+.taste-feed:hover { text-decoration-color: currentColor; }
+
+.foryou-list { display: flex; flex-direction: column; gap: 14px; }
+.author-card {
+  border: 1px solid var(--border-soft);
+  border-radius: var(--radius);
+  background: var(--panel-bg-raised);
+  padding: 18px 20px;
+  box-shadow: var(--shadow);
+}
+.author-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 14px; }
+.author-id { display: flex; align-items: center; gap: 12px; min-width: 0; }
+.author-avatar {
+  width: 34px;
+  height: 34px;
+  flex: 0 0 auto;
+  border-radius: 9px;
+  display: grid;
+  place-items: center;
+  color: #fff;
+  font-size: 15px;
+  font-weight: 600;
+}
+.author-name { margin: 0; font-size: 16px; font-weight: 600; }
+.author-why { margin: 2px 0 0; font-size: 12px; color: var(--accent); }
+.author-desc { margin: 12px 0 0; font-size: 14px; line-height: 1.6; color: var(--text-muted); }
+.author-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; flex: 0 0 auto; }
+.author-subscribe,
+.author-dismiss {
+  border-radius: var(--radius-sm);
+  padding: 6px 12px;
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+  border: 1px solid var(--border);
+  background: var(--panel-bg);
+  color: var(--text-muted);
+}
+.author-subscribe { background: var(--accent); border-color: var(--accent); color: var(--on-accent); font-weight: 500; }
+.author-subscribe:hover:not(:disabled) { background: var(--accent-strong); }
+.author-subscribe:disabled { opacity: 0.7; cursor: default; }
+.author-dismiss:hover { color: var(--text); border-color: var(--text-faint); }
+
+.author-articles { list-style: none; margin: 14px 0 0; padding: 0; display: flex; flex-direction: column; }
+.author-articles li {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  padding: 8px 0;
+  border-top: 1px solid var(--border-soft);
+}
+.author-articles a { color: var(--text); text-decoration: none; font-size: 14px; line-height: 1.5; }
+.author-articles a:hover { color: var(--accent); text-decoration: underline; }
+.author-match { font-size: 11px; color: var(--text-faint); white-space: nowrap; }
+.author-article-dismiss {
+  margin-left: auto;
+  border: none;
+  background: none;
+  color: var(--text-faint);
+  cursor: pointer;
+  font-size: 12px;
+  padding: 0 2px;
+  opacity: 0;
+  transition: opacity 0.12s;
+}
+.author-articles li:hover .author-article-dismiss,
+.author-article-dismiss:focus-visible { opacity: 1; }
+.author-article-dismiss:hover { color: var(--accent); }
+
 @media (max-width: 900px) {
   .app {
     grid-template-columns: 1fr;
@@ -1583,7 +1737,7 @@ body.prompter-open { overflow: hidden; }
   }
   .sidebar.mobile-open { transform: translateX(0); }
 
-  #articleListPane, #readerPane, #notebookPane {
+  #articleListPane, #readerPane, #notebookPane, #forYouPane {
     display: none !important;
     height: 100%;
     overflow-y: auto;
@@ -1591,10 +1745,15 @@ body.prompter-open { overflow: hidden; }
   body.mobile-list #articleListPane:not([hidden]) { display: block !important; }
   body.mobile-reader #readerPane:not([hidden]) { display: block !important; }
   body.mobile-notebook #notebookPane:not([hidden]) { display: flex !important; flex-direction: column; }
+  body.mobile-list #forYouPane:not([hidden]) { display: block !important; }
 
   .reader { padding: 24px 18px 60px; }
   .reader header h2 { font-size: 26px; }
   .notebook-pane { grid-column: 1 / -1; padding: 24px 18px 60px; }
+  .foryou-pane { grid-column: 1 / -1; padding: 20px 18px 60px; }
+  .foryou-header { flex-direction: column; gap: 10px; }
+  .author-head { flex-direction: column; }
+  .author-actions { justify-content: flex-start; }
   .notebook-header h2 { display: none; }
   .notebook-header { flex-direction: column; gap: 4px; }
   .notebook-actions { justify-content: flex-start; margin-bottom: 18px; }

@@ -10,6 +10,13 @@ A personal RSS reader for discipline, focus and self-improvement writing, plus a
 - Reader with reading progress, a **Continue Reading** list, saved articles, unread counts, search and mark-all-read.
 - A **reading streak** in the sidebar: consecutive days you've opened at least one article, plus the last 7 days at a glance.
 - **Discover**: track topic keywords to surface the best-matching articles across your subscriptions, and find new Substacks for a topic.
+- **For you**: authors you don't read yet, found from what you actually read. The app builds a
+  taste profile from your behaviour — a line pulled into a script counts most, then saving, then
+  finishing an article; opening something and leaving straight away counts against it — then asks
+  the publications you read most who *they* recommend, fetches those feeds and ranks their recent
+  articles against the profile. Each suggestion says who recommended it and which of your topics it
+  matched. Subscribe or say "not interested" (which is remembered). It refreshes once a day, or on
+  demand.
 - **My List**: select text while reading and tap **+ Add to my list**, or jot your own notes. Drag snippets into order, check the word count and estimated speaking time, then **Copy all** (or download as Markdown) to get a script draft with a sources list. **Clear** empties a script, with Undo.
 - **Multiple scripts**: keep a separate script per video. New snippets go to the script you last selected (the "+ Add to …" button names it, and it's the same on every device). Rename, duplicate (e.g. to cut a shorter version) or delete a script, and move a snippet between scripts.
 - **Offline reading**: articles you've opened, plus everything Saved or in Continue Reading, stay readable without a connection, along with your lists and scripts. Changes still need a connection. Online, the app always loads fresh from the network, so a deploy shows up on the next reload.
@@ -77,6 +84,8 @@ npx wrangler d1 execute disciplinefeed-db --remote --file=./migrations/<file>.sq
 | `0007_article_text.sql` | Full-text search (older articles are indexed in the background, 50 per refresh) |
 | `0008_reading_log.sql` | Reading streak |
 | `0009_scripts.sql` | Multiple scripts (existing snippets become a script called "My List") |
+| `0010_suggestions.sql` | Suggested authors and articles for **For you** |
+| `0011_article_full_text.sql` | Full article text for feeds that only publish an excerpt |
 
 These run with `d1 execute`, not `wrangler d1 migrations apply`, because the database predates migration tracking. Running one twice is harmless: it either does nothing or stops with a "duplicate column" error.
 
@@ -92,11 +101,34 @@ src/feeds.ts            Fetching, autodiscovery, conditional GET, storing articl
 src/parse.ts            RSS/Atom parsing and HTML sanitizing
 src/discover.ts         Topic scoring for Discover
 src/discoverSources.ts  Finding Substacks for a topic
+src/taste.ts            Taste profile: engagement weighting and term scoring (pure)
+src/suggest.ts          Finding new authors and ranking their articles (pure + fetch deps)
+src/tasteStore.ts       The D1 side of the profile and suggestions
 src/pagination.ts       Article list cursors
 public/                 The web app (plain HTML/CSS/JS, no build step)
 public/sw.js            Service worker for offline reading (network-first)
-test/                   Unit tests (node:test)
+test/                   Unit tests for pure modules (node:test)
+test/worker/            Route and integration tests (vitest, real workerd + D1)
 ```
+
+Checks run as two suites: `npm run test:unit` for the pure modules, and `npm run test:worker`
+for everything that needs a real Worker runtime — the API routes, the SQL they run, the
+HTMLRewriter sanitizer, and the suggestion pipeline (with the network stubbed). `npm test` runs
+both. A module that imports another `src/` module relatively belongs in `test/worker/`, because
+Node's type stripping can't resolve extensionless imports.
+
+### A note on Substack's API
+
+`src/discoverSources.ts` uses two endpoints that are stable and confirmed in production:
+`/api/v1/categories` and `/api/v1/category/public/{id}/all`.
+
+**For you** also tries the publication *recommendation* endpoints, which Substack does not
+document. Those responses are parsed tolerantly (any publication-shaped object found anywhere in
+the JSON), and every recommendation call is best-effort: if it 404s, changes shape or rate-limits,
+discovery logs nothing and falls back to the category path, so the feature degrades instead of
+breaking. If recommendations stop producing results, check `recommendations_found` on the latest
+row in `suggestion_runs` — zero there, with suggestions still appearing, means the fallback is
+carrying the feature.
 
 ## Privacy
 

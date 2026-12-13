@@ -14,7 +14,16 @@ const DATA_TIMEOUT_MS = 4000;
 const MAX_CACHED_ARTICLES = 300;
 const ARTICLE_PATH = /^\/api\/articles\/\d+$/;
 // Read-only API responses worth keeping for offline use. Paged and searched lists are left out.
-const CACHED_API_PATHS = ["/api/feeds", "/api/highlights", "/api/scripts", "/api/stats/reading", "/api/topics", "/api/discover"];
+const CACHED_API_PATHS = [
+  "/api/feeds",
+  "/api/highlights",
+  "/api/scripts",
+  "/api/stats/reading",
+  "/api/topics",
+  "/api/discover",
+  "/api/taste",
+  "/api/suggestions",
+];
 
 self.addEventListener("install", (event) => {
   event.waitUntil(

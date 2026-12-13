@@ -12,7 +12,7 @@ import { findSubstackPublicationsForTopic } from "./discoverSources";
 import { buildOpml, type OpmlFeed } from "./opml";
 import { decodeCursor, encodeCursor } from "./pagination";
 import { shapeExcerpt } from "./search";
-import { chunk, placeholders } from "./sql";
+import { chunk, MAX_IDS_PER_STATEMENT, placeholders } from "./sql";
 import {
   cleanScriptTitle,
   currentScriptId,
@@ -22,6 +22,7 @@ import {
   type HighlightFields,
 } from "./scripts";
 import { sanitizeHtml } from "./parse";
+import { discoveryIsDue, loadTasteProfile, readSuggestions, runDiscovery } from "./tasteStore";
 
 interface Bindings {
   DB: D1Database;
@@ -39,6 +40,9 @@ const REQUIRED_SCHEMA: Array<{ migration: string; table: string; column?: string
   { migration: "0008_reading_log.sql", table: "reading_log" },
   { migration: "0009_scripts.sql", table: "scripts" },
   { migration: "0009_scripts.sql", table: "highlights", column: "script_id" },
+  { migration: "0010_suggestions.sql", table: "suggested_authors" },
+  { migration: "0010_suggestions.sql", table: "suggested_articles" },
+  { migration: "0011_article_full_text.sql", table: "articles", column: "full_text" },
 ];
 
 app.get("/api/health", async (c) => {
@@ -592,31 +596,78 @@ app.get("/api/discover", async (c) => {
   const keywords = topicRows.map((t) => t.keyword);
   if (keywords.length === 0) return c.json({ articles: [], topics: [] });
 
-  const conditions = keywords.map(() => "(a.title LIKE ? ESCAPE '\\' OR a.summary LIKE ? ESCAPE '\\')");
-  const params: unknown[] = [];
-  for (const keyword of keywords) {
-    const pattern = likePattern(keyword);
-    params.push(pattern, pattern);
+  // Each keyword binds two parameters, and D1 rejects a statement with more than 100, so the
+  // keywords go out in groups and the matches are merged.
+  const statements = chunk(keywords, Math.floor(MAX_IDS_PER_STATEMENT / 2)).map((part) => {
+    const conditions = part.map(() => "(a.title LIKE ? ESCAPE '\\' OR a.summary LIKE ? ESCAPE '\\')");
+    const params = part.flatMap((keyword) => {
+      const pattern = likePattern(keyword);
+      return [pattern, pattern];
+    });
+    return c.env.DB.prepare(
+      `SELECT ${ARTICLE_LIST_COLUMNS}
+       FROM articles a
+       JOIN feeds f ON f.id = a.feed_id
+       WHERE ${conditions.join(" OR ")}
+       ORDER BY a.sort_at DESC, a.id DESC
+       LIMIT 400`,
+    ).bind(...params);
+  });
+  const batched = await c.env.DB.batch<{ id: number; title: string; summary: string | null }>(statements);
+  const byId = new Map<number, { id: number; title: string; summary: string | null }>();
+  for (const part of batched) {
+    for (const row of part.results) byId.set(row.id, row);
   }
 
-  const { results } = await c.env.DB.prepare(
-    `SELECT ${ARTICLE_LIST_COLUMNS}
-     FROM articles a
-     JOIN feeds f ON f.id = a.feed_id
-     WHERE ${conditions.join(" OR ")}
-     ORDER BY a.sort_at DESC, a.id DESC
-     LIMIT 400`,
-  )
-    .bind(...params)
-    .all<{ id: number; title: string; summary: string | null }>();
-
-  const ranked = results
+  const ranked = [...byId.values()]
     .map((article) => ({ ...article, score: scoreArticle(article, keywords) }))
     .filter((article) => article.score > 0)
     .sort((a, b) => b.score - a.score || b.id - a.id)
     .slice(0, 50);
 
   return c.json({ articles: ranked, topics: keywords });
+});
+
+// --- Taste profile and suggested authors ---
+
+// What the app has worked out about what you actually read, from reading, saving and quoting.
+app.get("/api/taste", async (c) => {
+  return c.json(await loadTasteProfile(c.env.DB));
+});
+
+app.get("/api/suggestions", async (c) => {
+  return c.json(await readSuggestions(c.env.DB));
+});
+
+// Looks for new authors now. Slow (it fetches several publications and their feeds), so the client
+// shows this as a deliberate action rather than something that happens on load.
+app.post("/api/suggestions/refresh", async (c) => {
+  const outcome = await runDiscovery(c.env.DB);
+  const suggestions = await readSuggestions(c.env.DB);
+  return c.json({ ...outcome, ...suggestions });
+});
+
+// "Not interested": the row stays so this author is never suggested again.
+app.post("/api/suggestions/authors/:id/dismiss", async (c) => {
+  const id = Number(c.req.param("id"));
+  const result = await c.env.DB.prepare(
+    "UPDATE suggested_authors SET dismissed_at = datetime('now') WHERE id = ? AND dismissed_at IS NULL",
+  )
+    .bind(id)
+    .run();
+  if (result.meta.changes === 0) return c.json({ error: "Suggestion not found" }, 404);
+  return c.json({ ok: true });
+});
+
+app.post("/api/suggestions/articles/:id/dismiss", async (c) => {
+  const id = Number(c.req.param("id"));
+  const result = await c.env.DB.prepare(
+    "UPDATE suggested_articles SET dismissed_at = datetime('now') WHERE id = ? AND dismissed_at IS NULL",
+  )
+    .bind(id)
+    .run();
+  if (result.meta.changes === 0) return c.json({ error: "Suggestion not found" }, 404);
+  return c.json({ ok: true });
 });
 
 app.get("/api/discover/sources", async (c) => {
@@ -646,6 +697,13 @@ app.get("/api/discover/sources", async (c) => {
 export default {
   fetch: app.fetch,
   async scheduled(_event: ScheduledController, env: Bindings, ctx: ExecutionContext) {
-    ctx.waitUntil(Promise.all([refreshAllFeeds(env.DB), backfillArticleText(env.DB)]));
+    ctx.waitUntil(
+      (async () => {
+        await Promise.all([refreshAllFeeds(env.DB), backfillArticleText(env.DB)]);
+        // Looking for new authors makes a lot of outbound calls, so it runs once a day, and after
+        // the refresh so suggestions are scored against an up-to-date profile.
+        if (await discoveryIsDue(env.DB)) await runDiscovery(env.DB);
+      })(),
+    );
   },
 };

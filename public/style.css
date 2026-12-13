@@ -119,10 +119,13 @@ body {
   display: flex;
   align-items: center;
   justify-content: center;
-  font-family: var(--font-read);
-  font-weight: 700;
-  font-size: 14px;
   flex-shrink: 0;
+}
+/* The nib inherits the mark's colour, so it flips with the theme like the old letter did. */
+.brand-mark svg {
+  width: 20px;
+  height: 20px;
+  fill: currentColor;
 }
 
 .sidebar-header h1 {

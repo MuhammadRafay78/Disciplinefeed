@@ -6,7 +6,10 @@
 // only on failure, so a slow connection can't pair old JavaScript with a new page.
 
 const VERSION = "v1";
-const SHELL_CACHE = `df-shell-${VERSION}`;
+// The shell carries its own version so changing a precached asset (an icon, say) refreshes it
+// without dropping the data cache, which is what someone offline is actually reading from.
+const SHELL_VERSION = "v2";
+const SHELL_CACHE = `df-shell-${SHELL_VERSION}`;
 const DATA_CACHE = `df-data-${VERSION}`;
 const FONT_CACHE = `df-fonts-${VERSION}`;
 const SHELL_FILES = ["/", "/app.js", "/style.css", "/prefs.js", "/manifest.webmanifest", "/favicon.svg", "/icons/icon-192.png"];

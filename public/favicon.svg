@@ -1,10 +1,11 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="DisciplineFeed">
   <defs>
-    <linearGradient id="g" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0" stop-color="#b85e34"/>
+    <linearGradient id="g" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#a8542e"/>
       <stop offset="1" stop-color="#8a4324"/>
     </linearGradient>
   </defs>
   <rect width="64" height="64" rx="14" fill="url(#g)"/>
-  <text x="32" y="46" text-anchor="middle" font-family="Georgia, 'Times New Roman', serif" font-weight="700" font-size="40" fill="#fff">D</text>
+  <!-- A pen nib: the shoulders, the vent hole, and the slit running down to the point. -->
+  <path fill="#fff" fill-rule="evenodd" d="M22 11h20a2.5 2.5 0 0 1 2.5 2.5V25c0 12-5.8 22-12.5 28-6.7-6-12.5-16-12.5-28V13.5A2.5 2.5 0 0 1 22 11zM32 21.7a3.8 3.8 0 1 0 0 7.6 3.8 3.8 0 0 0 0-7.6zM30.6 31.5h2.8L32 50.5z"/>
 </svg>

@@ -23,6 +23,7 @@ const CACHED_API_PATHS = [
   "/api/discover",
   "/api/taste",
   "/api/suggestions",
+  "/api/podcasts",
 ];
 
 self.addEventListener("install", (event) => {

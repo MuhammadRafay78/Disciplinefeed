@@ -7,7 +7,11 @@ CREATE TABLE IF NOT EXISTS feeds (
   last_fetched_at TEXT,
   last_status TEXT,
   etag TEXT,
-  last_modified TEXT
+  last_modified TEXT,
+  -- 'rss', or 'youtube' for a channel read as episode transcripts (see src/podcast.ts).
+  kind TEXT NOT NULL DEFAULT 'rss',
+  -- The YouTube channel id, for looking up new episodes.
+  external_id TEXT
 );
 
 CREATE TABLE IF NOT EXISTS articles (
@@ -37,6 +41,9 @@ CREATE TABLE IF NOT EXISTS articles (
   -- 'error' = fetch or extraction failed (not retried).
   full_status TEXT,
   full_fetched_at TEXT,
+  -- For episode transcripts: NULL on ordinary articles, else 'pending', 'ok', 'none',
+  -- 'blocked' or 'error'.
+  transcript_status TEXT,
   UNIQUE(feed_id, guid)
 );
 
@@ -46,6 +53,7 @@ CREATE INDEX IF NOT EXISTS idx_articles_sort ON articles(sort_at DESC, id DESC);
 CREATE INDEX IF NOT EXISTS idx_articles_feed_sort ON articles(feed_id, sort_at DESC, id DESC);
 CREATE INDEX IF NOT EXISTS idx_articles_needs_text ON articles(id) WHERE content_text IS NULL;
 CREATE INDEX IF NOT EXISTS idx_articles_needs_full ON articles(id) WHERE full_status IS NULL;
+CREATE INDEX IF NOT EXISTS idx_articles_needs_transcript ON articles(id) WHERE transcript_status = 'pending';
 
 -- Snippets the user selects from articles, plus freeform notes, for drafting scripts.
 -- No FK to articles: notes should survive even if the source feed/article is later removed.

@@ -23,9 +23,20 @@ import {
 } from "./scripts";
 import { sanitizeHtml } from "./parse";
 import { discoveryIsDue, loadTasteProfile, readSuggestions, runDiscovery } from "./tasteStore";
+import {
+  addYoutubeChannel,
+  backfillTranscripts,
+  listPodcasts,
+  syncBackCatalogue,
+  TRANSCRIPTS_PER_MANUAL_RUN,
+} from "./podcast";
 
 interface Bindings {
   DB: D1Database;
+  // Optional. Without it a YouTube channel still works, but only the 15 episodes its public feed
+  // carries; with it the whole back catalogue is imported. Set with:
+  //   npx wrangler secret put YOUTUBE_API_KEY
+  YOUTUBE_API_KEY?: string;
 }
 
 const app = new Hono<{ Bindings: Bindings }>();
@@ -43,6 +54,8 @@ const REQUIRED_SCHEMA: Array<{ migration: string; table: string; column?: string
   { migration: "0010_suggestions.sql", table: "suggested_authors" },
   { migration: "0010_suggestions.sql", table: "suggested_articles" },
   { migration: "0011_article_full_text.sql", table: "articles", column: "full_text" },
+  { migration: "0012_podcasts.sql", table: "feeds", column: "kind" },
+  { migration: "0012_podcasts.sql", table: "articles", column: "transcript_status" },
 ];
 
 app.get("/api/health", async (c) => {
@@ -628,6 +641,42 @@ app.get("/api/discover", async (c) => {
   return c.json({ articles: ranked, topics: keywords });
 });
 
+// --- Podcast transcripts (a YouTube channel read as articles) ---
+
+app.get("/api/podcasts", async (c) => {
+  return c.json({ podcasts: await listPodcasts(c.env.DB), hasApiKey: Boolean(c.env.YOUTUBE_API_KEY) });
+});
+
+app.post("/api/podcasts", async (c) => {
+  const body = await c.req.json<{ url?: string }>().catch(() => ({}) as { url?: string });
+  const url = body.url?.trim();
+  if (!url) return c.json({ error: "A YouTube channel URL or @handle is required" }, 400);
+  try {
+    const result = await addYoutubeChannel(c.env.DB, url, undefined, c.env.YOUTUBE_API_KEY);
+    return c.json(result, 201);
+  } catch (err) {
+    const message = err instanceof Error ? err.message : "Couldn't add that channel";
+    return c.json({ error: message }, message.includes("already in your list") ? 409 : 422);
+  }
+});
+
+// Fetches the next batch of transcripts now, rather than waiting for the scheduled run.
+app.post("/api/transcripts/fetch", async (c) => {
+  const result = await backfillTranscripts(c.env.DB, undefined, TRANSCRIPTS_PER_MANUAL_RUN);
+  return c.json({ ...result, podcasts: await listPodcasts(c.env.DB) });
+});
+
+// Imports episodes older than the channel feed reaches. Needs an API key.
+app.post("/api/podcasts/:id/sync", async (c) => {
+  const id = Number(c.req.param("id"));
+  try {
+    const added = await syncBackCatalogue(c.env.DB, id, undefined, c.env.YOUTUBE_API_KEY);
+    return c.json({ added, podcasts: await listPodcasts(c.env.DB) });
+  } catch (err) {
+    return c.json({ error: err instanceof Error ? err.message : "Sync failed" }, 422);
+  }
+});
+
 // --- Taste profile and suggested authors ---
 
 // What the app has worked out about what you actually read, from reading, saving and quoting.
@@ -700,6 +749,8 @@ export default {
     ctx.waitUntil(
       (async () => {
         await Promise.all([refreshAllFeeds(env.DB), backfillArticleText(env.DB)]);
+        // Episode transcripts cost two requests each, so a batch at a time.
+        await backfillTranscripts(env.DB);
         // Looking for new authors makes a lot of outbound calls, so it runs once a day, and after
         // the refresh so suggestions are scored against an up-to-date profile.
         if (await discoveryIsDue(env.DB)) await runDiscovery(env.DB);

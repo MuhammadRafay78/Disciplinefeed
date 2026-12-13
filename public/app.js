@@ -77,6 +77,15 @@ const els = {
   topicAddInput: document.getElementById("topicAddInput"),
   topicChips: document.getElementById("topicChips"),
   discoverEmptyState: document.getElementById("discoverEmptyState"),
+  podcastsNavBtn: document.getElementById("podcastsNavBtn"),
+  podcastsPane: document.getElementById("podcastsPane"),
+  podcastsMeta: document.getElementById("podcastsMeta"),
+  podcastList: document.getElementById("podcastList"),
+  podcastsEmpty: document.getElementById("podcastsEmpty"),
+  addPodcastForm: document.getElementById("addPodcastForm"),
+  podcastUrlInput: document.getElementById("podcastUrlInput"),
+  addPodcastError: document.getElementById("addPodcastError"),
+  fetchTranscriptsBtn: document.getElementById("fetchTranscriptsBtn"),
   forYouNavBtn: document.getElementById("forYouNavBtn"),
   forYouCount: document.getElementById("forYouCount"),
   forYouPane: document.getElementById("forYouPane"),
@@ -280,6 +289,7 @@ function updateStaticFilterActive() {
   setActive(els.myListNavBtn, state.view === "notebook");
   setActive(els.discoverNavBtn, state.view === "discover");
   setActive(els.forYouNavBtn, state.view === "foryou");
+  setActive(els.podcastsNavBtn, state.view === "podcasts");
   els.feedList.querySelectorAll(".feed-row").forEach((row) => {
     setActive(row.querySelector(".feed-item"), inFeed && Number(row.dataset.feedId) === state.feedId);
   });
@@ -294,10 +304,12 @@ function setView(view) {
   els.readerPane.hidden = !inFeedLike;
   els.notebookPane.hidden = view !== "notebook";
   els.forYouPane.hidden = view !== "foryou";
+  els.podcastsPane.hidden = view !== "podcasts";
   els.topicsBar.hidden = view !== "discover";
   if (view === "notebook") loadHighlights().catch((err) => toast(err.message, "error"));
   if (view === "discover") loadTopics().catch((err) => toast(err.message, "error"));
   if (view === "foryou") loadForYou().catch((err) => toast(err.message, "error"));
+  if (view === "podcasts") loadPodcasts().catch((err) => toast(err.message, "error"));
   updateStaticFilterActive();
   updateListHeader();
 }
@@ -961,6 +973,169 @@ els.topicAddForm.addEventListener("submit", async (e) => {
     await loadArticles(true);
   } catch (err) {
     toast(err.message, "error");
+  }
+});
+
+// --- Podcasts: YouTube channels read as episode transcripts ---
+
+let podcastsLoaded = false;
+let podcastsHaveApiKey = false;
+
+function openPodcasts() {
+  flushProgress();
+  setView("podcasts");
+  enterMobileScreen("list", "Podcasts");
+}
+
+async function loadPodcasts(force = false) {
+  if (podcastsLoaded && !force) return;
+  const data = await api("/api/podcasts");
+  podcastsLoaded = true;
+  renderPodcasts(data);
+}
+
+function renderPodcasts(data) {
+  const podcasts = data.podcasts || [];
+  if ("hasApiKey" in data) podcastsHaveApiKey = data.hasApiKey;
+  els.podcastList.innerHTML = "";
+  els.podcastsEmpty.hidden = podcasts.length > 0;
+
+  // The field is pre-filled with the channel this was built for; once something is in the list
+  // the suggestion is in the way, since re-submitting it only errors.
+  if (podcasts.length && els.podcastUrlInput.value === els.podcastUrlInput.defaultValue) {
+    els.podcastUrlInput.value = "";
+  }
+
+  const pending = podcasts.reduce((sum, p) => sum + (p.pending || 0), 0);
+  els.fetchTranscriptsBtn.hidden = pending === 0;
+  els.podcastsMeta.textContent = podcasts.length
+    ? pending
+      ? `${plural(pending, "episode")} still waiting for a transcript`
+      : "Every episode has its transcript."
+    : "Read episodes instead of listening to them.";
+
+  for (const podcast of podcasts) els.podcastList.appendChild(podcastCard(podcast, podcastsHaveApiKey));
+}
+
+function podcastCard(podcast, hasApiKey) {
+  const card = document.createElement("article");
+  card.className = "author-card";
+
+  const head = document.createElement("header");
+  head.className = "author-head";
+  head.innerHTML = `
+    <div class="author-id">
+      <span class="author-avatar" aria-hidden="true"></span>
+      <div>
+        <h3 class="author-name"></h3>
+        <p class="podcast-counts"></p>
+      </div>
+    </div>
+  `;
+  head.querySelector(".author-name").textContent = podcast.title;
+  const avatar = head.querySelector(".author-avatar");
+  avatar.textContent = avatarInitial(podcast.title);
+  avatar.style.background = avatarColor(podcast.title);
+
+  const counts = [`${plural(podcast.episodes, "episode")}`, `${podcast.withTranscript} with transcripts`];
+  if (podcast.pending) counts.push(`${podcast.pending} waiting`);
+  if (podcast.unavailable) counts.push(`${podcast.unavailable} unavailable`);
+  head.querySelector(".podcast-counts").textContent = counts.join(" · ");
+
+  const actions = document.createElement("div");
+  actions.className = "author-actions";
+  const openBtn = document.createElement("button");
+  openBtn.className = "author-subscribe";
+  openBtn.textContent = "Read episodes";
+  openBtn.addEventListener("click", () => setFilter(podcast.feedId, null));
+  actions.appendChild(openBtn);
+
+  // Only offered when a key is configured, since without one it can't do anything.
+  if (hasApiKey) {
+    const syncBtn = document.createElement("button");
+    syncBtn.className = "author-dismiss";
+    syncBtn.textContent = "Import older episodes";
+    syncBtn.addEventListener("click", async () => {
+      syncBtn.disabled = true;
+      syncBtn.textContent = "Importing…";
+      try {
+        const data = await api(`/api/podcasts/${podcast.feedId}/sync`, { method: "POST" });
+        toast(data.added ? `Imported ${plural(data.added, "episode")}` : "No older episodes found");
+        renderPodcasts(data);
+        await loadFeeds();
+      } catch (err) {
+        toast(err.message, "error");
+        syncBtn.disabled = false;
+        syncBtn.textContent = "Import older episodes";
+      }
+    });
+    actions.appendChild(syncBtn);
+  }
+  head.appendChild(actions);
+  card.appendChild(head);
+
+  // A transcript per episode is the point, so show how far along that is.
+  if (podcast.episodes > 0) {
+    const done = podcast.withTranscript + podcast.unavailable;
+    const bar = document.createElement("div");
+    bar.className = "podcast-progress";
+    bar.innerHTML = `<div class="podcast-progress-fill"></div>`;
+    bar.querySelector(".podcast-progress-fill").style.width = `${Math.round((done / podcast.episodes) * 100)}%`;
+    card.appendChild(bar);
+  }
+
+  if (podcast.unavailable) {
+    const note = document.createElement("p");
+    note.className = "podcast-note";
+    note.textContent =
+      `${plural(podcast.unavailable, "episode")} had no transcript available — either the video has no ` +
+      "captions, or YouTube refused the request. Those episodes still open with their description.";
+    card.appendChild(note);
+  }
+
+  return card;
+}
+
+async function fetchTranscriptsNow() {
+  els.fetchTranscriptsBtn.disabled = true;
+  els.fetchTranscriptsBtn.textContent = "Fetching…";
+  try {
+    const data = await api("/api/transcripts/fetch", { method: "POST" });
+    renderPodcasts(data);
+    if (data.stored) toast(`Added ${plural(data.stored, "transcript")}`);
+    else if (data.attempted) toast("No transcripts available for that batch", "info", 5000);
+    else toast("Nothing waiting");
+  } catch (err) {
+    toast(err.message, "error");
+  } finally {
+    els.fetchTranscriptsBtn.disabled = false;
+    els.fetchTranscriptsBtn.textContent = "Fetch transcripts now";
+  }
+}
+
+els.podcastsNavBtn.addEventListener("click", openPodcasts);
+els.fetchTranscriptsBtn.addEventListener("click", fetchTranscriptsNow);
+
+els.addPodcastForm.addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const url = els.podcastUrlInput.value.trim();
+  if (!url) return;
+  const submitBtn = els.addPodcastForm.querySelector("button");
+  submitBtn.disabled = true;
+  submitBtn.textContent = "Adding…";
+  els.addPodcastError.hidden = true;
+  try {
+    const result = await api("/api/podcasts", { method: "POST", body: JSON.stringify({ url }) });
+    els.podcastUrlInput.value = "";
+    const scope = result.wholeCatalogue ? "the whole back catalogue" : "the latest episodes";
+    toast(`Added ${result.title} — ${plural(result.episodes, "episode")} from ${scope}`);
+    await Promise.all([loadPodcasts(true), loadFeeds()]);
+  } catch (err) {
+    els.addPodcastError.textContent = err.message;
+    els.addPodcastError.hidden = false;
+  } finally {
+    submitBtn.disabled = false;
+    submitBtn.textContent = "Add channel";
   }
 });
 
@@ -2453,6 +2628,7 @@ const GO_TO = {
   l: openNotebook,
   d: openDiscover,
   f: openForYou,
+  p: openPodcasts,
 };
 
 let awaitingGoTo = false;
@@ -2511,9 +2687,9 @@ document.addEventListener("keydown", (e) => {
     return;
   }
 
-  // The reader keeps its last article while My List or For You is open; don't act on it there.
+  // The reader keeps its last article while My List, For You or Podcasts is open; don't act on it there.
   const inReader = (fn) => () => {
-    if (state.view !== "notebook" && state.view !== "foryou") fn();
+    if (state.view === "feed" || state.view === "discover") fn();
   };
   const actions = {
     j: () => moveSelection(1),

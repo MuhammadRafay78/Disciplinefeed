@@ -17,6 +17,13 @@ A personal RSS reader for discipline, focus and self-improvement writing, plus a
   articles against the profile. Each suggestion says who recommended it and which of your topics it
   matched. Subscribe or say "not interested" (which is remembered). It refreshes once a day, or on
   demand.
+- **Podcasts**: read a YouTube channel instead of listening to it. Paste a channel URL or
+  `@handle` (it comes pre-filled with **Founders**) and every episode becomes an ordinary article
+  with its transcript, built from the channel's captions and broken into paragraphs on the pauses
+  in speech. Episodes are searchable, readable offline, and you can pull lines straight into My
+  List like any other article. New episodes arrive with the normal 30-minute refresh; transcripts
+  fill in behind them, a batch at a time. The card shows how far along that is, and an episode with
+  no captions still opens with its description.
 - **My List**: select text while reading and tap **+ Add to my list**, or jot your own notes. Drag snippets into order, check the word count and estimated speaking time, then **Copy all** (or download as Markdown) to get a script draft with a sources list. **Clear** empties a script, with Undo.
 - **Multiple scripts**: keep a separate script per video. New snippets go to the script you last selected (the "+ Add to …" button names it, and it's the same on every device). Rename, duplicate (e.g. to cut a shorter version) or delete a script, and move a snippet between scripts.
 - **Offline reading**: articles you've opened, plus everything Saved or in Continue Reading, stay readable without a connection, along with your lists and scripts. Changes still need a connection. Online, the app always loads fresh from the network, so a deploy shows up on the next reload.
@@ -33,7 +40,7 @@ A personal RSS reader for discipline, focus and self-improvement writing, plus a
 | `/` | Search |
 | `r` | Refresh all feeds |
 | `Shift` + `A` | Mark all as read |
-| `g` then `a` / `u` / `s` / `l` / `d` | Go to All / Unread / Saved / My List / Discover |
+| `g` then `a` / `u` / `s` / `l` / `d` / `f` / `p` | Go to All / Unread / Saved / My List / Discover / For you / Podcasts |
 | `?` | Show shortcuts |
 
 In My List, focus a snippet's grip handle and press `↑` / `↓` to move it.
@@ -86,6 +93,7 @@ npx wrangler d1 execute disciplinefeed-db --remote --file=./migrations/<file>.sq
 | `0009_scripts.sql` | Multiple scripts (existing snippets become a script called "My List") |
 | `0010_suggestions.sql` | Suggested authors and articles for **For you** |
 | `0011_article_full_text.sql` | Full article text for feeds that only publish an excerpt |
+| `0012_podcasts.sql` | **Podcasts**: YouTube channels and episode transcripts |
 
 These run with `d1 execute`, not `wrangler d1 migrations apply`, because the database predates migration tracking. Running one twice is harmless: it either does nothing or stops with a "duplicate column" error.
 
@@ -104,6 +112,9 @@ src/discoverSources.ts  Finding Substacks for a topic
 src/taste.ts            Taste profile: engagement weighting and term scoring (pure)
 src/suggest.ts          Finding new authors and ranking their articles (pure + fetch deps)
 src/tasteStore.ts       The D1 side of the profile and suggestions
+src/youtube.ts          Channel lookup, episode lists, caption fetching
+src/transcript.ts       Turning captions into readable paragraphs (pure)
+src/podcast.ts          The D1 side of podcasts: episodes as articles, transcript backfill
 src/pagination.ts       Article list cursors
 public/                 The web app (plain HTML/CSS/JS, no build step)
 public/sw.js            Service worker for offline reading (network-first)
@@ -116,6 +127,36 @@ for everything that needs a real Worker runtime — the API routes, the SQL they
 HTMLRewriter sanitizer, and the suggestion pipeline (with the network stubbed). `npm test` runs
 both. A module that imports another `src/` module relatively belongs in `test/worker/`, because
 Node's type stripping can't resolve extensionless imports.
+
+### A note on YouTube transcripts
+
+Episodes are stored as ordinary articles under an ordinary feed row marked `kind = 'youtube'`,
+whose URL is the channel's Atom feed. The normal refresh then picks up new episodes with no
+special case, and everything that works on an article — search, offline, progress, My List —
+works on an episode for free.
+
+Two things are worth knowing before you rely on it:
+
+- **Captions can be refused.** YouTube increasingly blocks caption requests coming from
+  datacenter IPs, which is what a Worker has. A refusal looks like an empty `200`, so it's
+  recorded as `transcript_status = 'blocked'` rather than mistaken for a video with no captions.
+  Either way the episode stays browsable with its description, and you can press **Fetch
+  transcripts now** to retry a batch. This has not been exercised against YouTube from a deployed
+  Worker — the sandbox this was built in can't reach `youtube.com`, so that path is covered by
+  fixtures, not by a live call.
+- **The back catalogue needs an API key.** A channel's Atom feed only carries its latest ~15
+  videos. Without a key that's all you get, and the rest arrive as they're published. With one,
+  **Import older episodes** walks the channel's uploads playlist and brings in everything:
+
+  ```sh
+  npx wrangler secret put YOUTUBE_API_KEY
+  ```
+
+  A free key from the Google Cloud console with the YouTube Data API v3 enabled is enough; a full
+  back catalogue costs a handful of the daily quota. The button only appears when a key is set.
+
+Auto-generated captions carry a short note at the top of the transcript saying so, because they
+mis-hear names and have no punctuation of their own.
 
 ### A note on Substack's API
 

@@ -945,6 +945,27 @@ kbd {
   color: var(--accent-strong);
 }
 .reader-body p { margin: 0 0 1.3em; }
+/* The auto-caption disclaimer is an aside, not prose: no drop cap, and the paragraph after it
+   takes the one it would have had. */
+.reader-body .transcript-note {
+  font-family: var(--font-ui);
+  font-size: 0.78em;
+  line-height: 1.6;
+  color: var(--text-faint);
+  border-left: 2px solid var(--border);
+  padding-left: 0.9em;
+  margin-bottom: 1.6em;
+}
+.reader-body > .transcript-note::first-letter { font-size: inherit; font-weight: inherit; float: none; color: inherit; padding: 0; }
+.reader-body > .transcript-note + * { display: flow-root; }
+.reader-body > .transcript-note + *::first-letter {
+  font-size: 3.4em;
+  font-weight: 700;
+  float: left;
+  line-height: 0.85;
+  padding: 0.05em 0.08em 0 0;
+  color: var(--accent-strong);
+}
 .reader-body h1, .reader-body h2, .reader-body h3 {
   font-weight: 700;
   line-height: 1.3;
@@ -1656,6 +1677,52 @@ body.prompter-open { overflow: hidden; }
 .author-subscribe:disabled { opacity: 0.7; cursor: default; }
 .author-dismiss:hover { color: var(--text); border-color: var(--text-faint); }
 
+.add-podcast-form { display: flex; gap: 8px; margin-top: 4px; }
+.add-podcast-form input {
+  flex: 1;
+  min-width: 0;
+  padding: 9px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--panel-bg-raised);
+  color: var(--text);
+  font-size: 14px;
+  font-family: var(--font-ui);
+}
+.add-podcast-form input:focus {
+  outline: none;
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-bg);
+}
+.add-podcast-form button {
+  padding: 9px 16px;
+  border: none;
+  border-radius: var(--radius-sm);
+  background: var(--accent);
+  color: var(--on-accent);
+  font-size: 14px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 0.15s;
+}
+.add-podcast-form button:hover:not(:disabled) { background: var(--accent-strong); }
+.add-podcast-form button:disabled { opacity: 0.6; cursor: default; }
+/* The pane's own error sits below a full-width form, so it needs no negative pull. */
+#podcastsPane .error-text { margin: 8px 2px 0; }
+.podcast-hint { margin: 10px 2px 22px; font-size: 13px; line-height: 1.6; color: var(--text-muted); }
+
+.podcast-list { display: flex; flex-direction: column; gap: 14px; }
+.podcast-counts { margin: 2px 0 0; font-size: 12px; color: var(--text-faint); }
+.podcast-progress {
+  margin-top: 16px;
+  height: 4px;
+  border-radius: 999px;
+  background: var(--border-soft);
+  overflow: hidden;
+}
+.podcast-progress-fill { height: 100%; background: var(--accent); border-radius: 999px; }
+.podcast-note { margin: 12px 0 0; font-size: 12.5px; line-height: 1.6; color: var(--text-faint); }
+
 .author-articles { list-style: none; margin: 14px 0 0; padding: 0; display: flex; flex-direction: column; }
 .author-articles li {
   display: flex;
@@ -1737,7 +1804,7 @@ body.prompter-open { overflow: hidden; }
   }
   .sidebar.mobile-open { transform: translateX(0); }
 
-  #articleListPane, #readerPane, #notebookPane, #forYouPane {
+  #articleListPane, #readerPane, #notebookPane, #forYouPane, #podcastsPane {
     display: none !important;
     height: 100%;
     overflow-y: auto;
@@ -1746,11 +1813,13 @@ body.prompter-open { overflow: hidden; }
   body.mobile-reader #readerPane:not([hidden]) { display: block !important; }
   body.mobile-notebook #notebookPane:not([hidden]) { display: flex !important; flex-direction: column; }
   body.mobile-list #forYouPane:not([hidden]) { display: block !important; }
+  body.mobile-list #podcastsPane:not([hidden]) { display: block !important; }
 
   .reader { padding: 24px 18px 60px; }
   .reader header h2 { font-size: 26px; }
   .notebook-pane { grid-column: 1 / -1; padding: 24px 18px 60px; }
   .foryou-pane { grid-column: 1 / -1; padding: 20px 18px 60px; }
+  .add-podcast-form { flex-direction: column; }
   .foryou-header { flex-direction: column; gap: 10px; }
   .author-head { flex-direction: column; }
   .author-actions { justify-content: flex-start; }

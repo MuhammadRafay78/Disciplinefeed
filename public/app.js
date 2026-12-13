@@ -736,12 +736,24 @@ function markTerm(text, term) {
   return html + escapeHtml(text.slice(last));
 }
 
+// The server marks search matches with control characters rather than HTML, so the excerpt can be
+// escaped first. It also means the right word is marked: the index stems, so a search for
+// "compounds" matches "compounding", which highlighting the raw query would miss.
+const MATCH_OPEN = "\u0002";
+const MATCH_CLOSE = "\u0003";
+
+function markSnippet(text) {
+  return escapeHtml(text).split(MATCH_OPEN).join("<mark>").split(MATCH_CLOSE).join("</mark>");
+}
+
 // While searching, show where the article body matched if the summary doesn't already.
 function summaryHtml(article) {
   const summary = article.summary || "";
   const term = state.view === "feed" ? state.query : "";
-  if (term && article.match_excerpt && !summary.toLowerCase().includes(term.toLowerCase())) {
-    return markTerm(article.match_excerpt, term);
+  // An excerpt with nothing marked means the hit was in the title or author, and the body's
+  // opening words say less than the summary does.
+  if (article.match_excerpt && article.match_excerpt.includes(MATCH_OPEN)) {
+    return markSnippet(article.match_excerpt);
   }
   return markTerm(summary, term);
 }
@@ -1416,6 +1428,7 @@ async function selectArticle(id) {
   els.readerSourceLink.href = isSafeHttpUrl(article.url) ? article.url : "#";
   els.readerBody.innerHTML = article.content_html || `<p>${escapeHtml(article.summary || "No preview available.")}</p>`;
   showFullTextNote(article.used_full_text ? hostOf(article.url) : null);
+  decorateTranscript(article);
   updateSaveBtn(!!article.is_saved);
   updateReadToggleBtn(true);
   highlightSavedSnippets(article.id, token);
@@ -1444,6 +1457,61 @@ async function selectArticle(id) {
   if (article.full_status === null && !article.used_full_text) fillInFullText(article, token);
 }
 
+// --- Transcript timestamps ---
+
+// Transcript paragraphs carry the second they start at (data-t, written by src/transcript.ts).
+// Turning that into a link is what makes a two-hour episode navigable: read a line, jump to it.
+function clockTime(seconds) {
+  const whole = Math.max(0, Math.floor(seconds));
+  const hours = Math.floor(whole / 3600);
+  const minutes = Math.floor((whole % 3600) / 60);
+  const secs = whole % 60;
+  const pad = (n) => String(n).padStart(2, "0");
+  return hours > 0 ? `${hours}:${pad(minutes)}:${pad(secs)}` : `${minutes}:${pad(secs)}`;
+}
+
+function videoUrlAt(url, seconds) {
+  if (!isSafeHttpUrl(url)) return null;
+  try {
+    const at = new URL(url);
+    at.searchParams.set("t", `${Math.max(0, Math.floor(seconds))}s`);
+    return at.toString();
+  } catch {
+    return null;
+  }
+}
+
+function decorateTranscript(article) {
+  const paragraphs = els.readerBody.querySelectorAll("p[data-t]");
+  els.readerBody.classList.toggle("has-timestamps", paragraphs.length > 0);
+  for (const paragraph of paragraphs) {
+    const seconds = Number(paragraph.dataset.t);
+    const href = Number.isFinite(seconds) ? videoUrlAt(article.url, seconds) : null;
+    if (!href) continue;
+    const link = document.createElement("a");
+    link.className = "transcript-time";
+    link.href = href;
+    link.target = "_blank";
+    link.rel = "noopener noreferrer";
+    link.textContent = clockTime(seconds);
+    link.title = `Play the episode from ${clockTime(seconds)}`;
+    paragraph.prepend(link);
+  }
+}
+
+// A line taken from a transcript cites the moment it was said, so a script's sources point at
+// the sentence rather than at a two-hour video.
+function sourceUrlFor(range) {
+  const url = currentArticle?.url ?? null;
+  if (!range || !url) return url;
+  const node = range.startContainer;
+  const element = node.nodeType === Node.TEXT_NODE ? node.parentElement : node;
+  const paragraph = element?.closest?.("#readerBody p[data-t]");
+  if (!paragraph) return url;
+  const seconds = Number(paragraph.dataset.t);
+  return (Number.isFinite(seconds) ? videoUrlAt(url, seconds) : null) ?? url;
+}
+
 // --- Full article text ---
 
 // Articles the server has already tried are marked, so this only runs once per article; a failure
@@ -1465,6 +1533,7 @@ async function fillInFullText(article, token) {
   const atTop = els.readerPane.scrollTop < 40;
   els.readerBody.innerHTML = result.content_html;
   currentArticle = { ...currentArticle, content_html: result.content_html, used_full_text: true };
+  decorateTranscript(currentArticle);
   renderReaderMeta(currentArticle); // the reading time was estimated from the excerpt
   showFullTextNote(hostOf(article.url));
   highlightSavedSnippets(article.id, token);
@@ -2370,7 +2439,7 @@ function initSelectionCapture() {
           text,
           articleId: currentArticle?.id ?? null,
           articleTitle: currentArticle?.title ?? null,
-          articleUrl: currentArticle?.url ?? null,
+          articleUrl: sourceUrlFor(range),
           feedTitle: currentArticle?.feed_title ?? null,
           scriptId: scripts.currentId,
         }),

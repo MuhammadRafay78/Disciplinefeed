@@ -928,6 +928,36 @@ kbd {
   font-variant-numeric: tabular-nums;
 }
 
+/* A transcript paragraph's timestamp sits in the margin: visible enough to be discovered, quiet
+   enough to read past, and never part of a selection, so a snippet doesn't start with "12:04".
+   Always out of flow — in flow it would become the first paragraph's first letter and take the
+   drop cap, which belongs to the first word of the transcript. */
+.reader-body.has-timestamps p[data-t] { position: relative; }
+.transcript-time {
+  position: absolute;
+  color: var(--text-faint);
+  font-family: var(--font-ui);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  text-decoration: none;
+  white-space: nowrap;
+  opacity: 0.55;
+  transition: opacity 0.12s;
+  user-select: none;
+  -webkit-user-select: none;
+}
+.transcript-time:hover { color: var(--accent); opacity: 1; }
+.reader-body.has-timestamps p[data-t]:hover > .transcript-time { opacity: 1; }
+@media (min-width: 1100px) {
+  .transcript-time { right: calc(100% + 16px); top: 0.45em; }
+}
+/* Too narrow for a margin: the timestamp sits above the paragraph, still out of flow. */
+@media (max-width: 1099px) {
+  .transcript-time { left: 0; top: -1.5em; }
+  .reader-body.has-timestamps p[data-t] { margin-top: 2.2em; }
+  .reader-body.has-timestamps > p[data-t]:first-child { margin-top: 1.8em; }
+}
+
 .full-text-note {
   margin: 0 0 1.4em;
   font-size: 12px;

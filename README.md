@@ -7,7 +7,12 @@ A personal RSS reader for discipline, focus and self-improvement writing, plus a
 - Subscribe to any RSS/Atom feed or Substack (paste the site URL and the feed is found automatically). Feeds refresh every 30 minutes.
 - **Rename** any subscription from the sidebar (✎); refreshes keep your name.
 - Move subscriptions in or out with **Import / Export** (OPML, the format every RSS reader understands), next to the Subscriptions heading.
-- Reader with reading progress, a **Continue Reading** list, saved articles, unread counts, search and mark-all-read.
+- Reader with reading progress, a **Continue Reading** list, saved articles, unread counts and mark-all-read.
+- **Search** across everything you've read, ranked rather than listed by date. It stems, so
+  searching `compounding` finds "compounds"; it prefix-matches the word you're still typing; and
+  `"a quoted phrase"` stays a phrase, which is how you find one line in a two-hour transcript. A
+  hit in a title outranks one buried in a body, and the excerpt marks the word that actually
+  matched.
 - A **reading streak** in the sidebar: consecutive days you've opened at least one article, plus the last 7 days at a glance.
 - **Discover**: track topic keywords to surface the best-matching articles across your subscriptions, and find new Substacks for a topic.
 - **For you**: authors you don't read yet, found from what you actually read. The app builds a
@@ -23,8 +28,10 @@ A personal RSS reader for discipline, focus and self-improvement writing, plus a
 - **Podcasts**: read a YouTube channel instead of listening to it. Paste a channel URL or
   `@handle` (it comes pre-filled with **Founders**) and every episode becomes an ordinary article
   with its transcript, built from the channel's captions and broken into paragraphs on the pauses
-  in speech. Episodes are searchable, readable offline, and you can pull lines straight into My
-  List like any other article. New episodes arrive with the normal 30-minute refresh; transcripts
+  in speech, each one carrying the moment it starts at — click the timestamp in the margin to play
+  the episode from that sentence. A line you pull into My List from an episode cites that moment
+  too, so a script's sources point at the sentence rather than at a two-hour video. Episodes are
+  searchable, readable offline, and behave like any other article. New episodes arrive with the normal 30-minute refresh; transcripts
   fill in behind them, a batch at a time. The card shows how far along that is, and an episode with
   no captions still opens with its description.
 - **My List**: select text while reading and tap **+ Add to my list**, or jot your own notes. Drag snippets into order, check the word count and estimated speaking time, then **Copy all** (or download as Markdown) to get a script draft with a sources list. **Clear** empties a script, with Undo.
@@ -97,6 +104,7 @@ npx wrangler d1 execute disciplinefeed-db --remote --file=./migrations/<file>.sq
 | `0010_suggestions.sql` | Suggested authors and articles for **For you** |
 | `0011_article_full_text.sql` | Full article text for feeds that only publish an excerpt |
 | `0012_podcasts.sql` | **Podcasts**: YouTube channels and episode transcripts |
+| `0013_search.sql` | Ranked search (FTS5). Indexes everything already stored as it runs |
 
 These run with `d1 execute`, not `wrangler d1 migrations apply`, because the database predates migration tracking. Running one twice is harmless: it either does nothing or stops with a "duplicate column" error.
 
@@ -118,6 +126,7 @@ src/tasteStore.ts       The D1 side of the profile and suggestions
 src/youtube.ts          Channel lookup, episode lists, caption fetching
 src/transcript.ts       Turning captions into readable paragraphs (pure)
 src/podcast.ts          The D1 side of podcasts: episodes as articles, transcript backfill
+src/search.ts           Turning a search box into an FTS5 query (pure)
 src/extract.ts          Finding the article body in a web page (pure)
 src/fulltext.ts         Fetching and storing full text for truncated feeds
 src/pagination.ts       Article list cursors
@@ -132,6 +141,28 @@ for everything that needs a real Worker runtime — the API routes, the SQL they
 HTMLRewriter sanitizer, and the suggestion pipeline (with the network stubbed). `npm test` runs
 both. A module that imports another `src/` module relatively belongs in `test/worker/`, because
 Node's type stripping can't resolve extensionless imports.
+
+### A note on search
+
+`articles_fts` is a regular FTS5 table, not an external-content one, because what's indexed is a
+computed value: the page's full text where there is one, otherwise the feed's copy — which is also
+where an episode transcript lives. Three triggers keep it in step with `articles`, so no write
+path has to remember the index exists. They fire on `title`, `author`, `content_text` and
+`full_text` only, so reading an article (which writes `is_read` and `progress`) never touches it.
+
+FTS5 has its own query language, where bare input can be a syntax error or quietly mean something
+else (`AND`, `NEAR`, `title:x`). `ftsQuery` in `src/search.ts` wraps every word as a phrase, so
+what you type is what's searched for and nothing can be injected; a `"quoted run"` survives as a
+phrase, and the last word gets a prefix match.
+
+Matches are marked with two control characters rather than HTML, so the client escapes the
+excerpt first and only then turns them into `<mark>`. That also means the right word is marked:
+the index stems, so searching `compounds` finds "compounding", which highlighting the raw query
+would miss.
+
+Ranked results can't use the `(sort_at, id)` keyset the date-ordered list pages by, so a search
+pages by offset instead (`r:<n>` cursors, capped at 1000 — nobody scrolls to the thousandth best
+match, and an unbounded offset makes SQLite walk the whole result set to find it).
 
 ### A note on full article text
 

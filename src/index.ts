@@ -22,6 +22,7 @@ import {
   type HighlightFields,
 } from "./scripts";
 import { sanitizeHtml } from "./parse";
+import { backfillFullText, fetchFullTextOnDemand } from "./fulltext";
 import { discoveryIsDue, loadTasteProfile, readSuggestions, runDiscovery } from "./tasteStore";
 import {
   addYoutubeChannel,
@@ -309,11 +310,28 @@ app.get("/api/articles/:id", async (c) => {
   if (logsDay) writes.push(c.env.DB.prepare("INSERT OR IGNORE INTO reading_log (day, article_id) VALUES (?, ?)").bind(day, id));
   const results = writes.length ? await c.env.DB.batch(writes) : [];
   article.first_read_today = logsDay && results[results.length - 1].meta.changes > 0;
+  // A fetched page's body replaces the feed's excerpt for reading. Both are kept in the database,
+  // but only one is sent: the other would double the payload and the offline cache for nothing.
+  const usedFullText = typeof article.full_html === "string" && article.full_html.length > 0;
+  if (usedFullText) article.content_html = article.full_html;
+  delete article.full_html;
+  delete article.full_text;
+  article.used_full_text = usedFullText;
   // Re-sanitize on the way out too, so rows stored before a sanitizer fix are covered.
   if (typeof article.content_html === "string") {
     article.content_html = await sanitizeHtml(article.content_html);
   }
   return c.json(article);
+});
+
+// Fetches the original page for an article the feed only published an excerpt of. Called by the
+// reader when it opens one before the scheduled run has reached it.
+app.post("/api/articles/:id/full", async (c) => {
+  const result = await fetchFullTextOnDemand(c.env.DB, Number(c.req.param("id")));
+  return c.json({
+    status: result.status,
+    content_html: result.html ? await sanitizeHtml(result.html) : null,
+  });
 });
 
 // Round-trips through Date so impossible dates (which Date.parse rolls over, e.g. 02-31) fail.
@@ -749,8 +767,9 @@ export default {
     ctx.waitUntil(
       (async () => {
         await Promise.all([refreshAllFeeds(env.DB), backfillArticleText(env.DB)]);
-        // Episode transcripts cost two requests each, so a batch at a time.
+        // Episode transcripts and article pages each cost a request or two, so a batch at a time.
         await backfillTranscripts(env.DB);
+        await backfillFullText(env.DB);
         // Looking for new authors makes a lot of outbound calls, so it runs once a day, and after
         // the refresh so suggestions are scored against an up-to-date profile.
         if (await discoveryIsDue(env.DB)) await runDiscovery(env.DB);

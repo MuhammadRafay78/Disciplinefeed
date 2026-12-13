@@ -77,7 +77,7 @@ export async function seedFeed(
   articles: Array<{
     guid: string;
     title: string;
-    url?: string;
+    url?: string | null;
     text?: string;
     html?: string;
     sortAt?: string;
@@ -87,11 +87,11 @@ export async function seedFeed(
     author?: string;
     summary?: string;
   }>,
-  feed: { url?: string; title?: string } = {},
+  feed: { url?: string; title?: string; kind?: string } = {},
 ): Promise<number> {
   const inserted = await db
-    .prepare("INSERT INTO feeds (url, title) VALUES (?, ?) RETURNING id")
-    .bind(feed.url ?? "https://example.test/feed", feed.title ?? "Example Feed")
+    .prepare("INSERT INTO feeds (url, title, kind) VALUES (?, ?, ?) RETURNING id")
+    .bind(feed.url ?? "https://example.test/feed", feed.title ?? "Example Feed", feed.kind ?? "rss")
     .first<{ id: number }>();
   const feedId = inserted!.id;
   for (const [index, article] of articles.entries()) {
@@ -104,7 +104,7 @@ export async function seedFeed(
         feedId,
         article.guid,
         article.title,
-        article.url ?? `https://example.test/${article.guid}`,
+        article.url === null ? null : (article.url ?? `https://example.test/${article.guid}`),
         article.author ?? null,
         article.summary ?? null,
         article.html ?? null,

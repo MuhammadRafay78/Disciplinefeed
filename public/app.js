@@ -68,6 +68,7 @@ const els = {
   readerProgressFill: document.getElementById("readerProgressFill"),
   readerSourceLink: document.getElementById("readerSourceLink"),
   readerBody: document.getElementById("readerBody"),
+  fullTextNote: document.getElementById("fullTextNote"),
   saveBtn: document.getElementById("saveBtn"),
   readToggleBtn: document.getElementById("readToggleBtn"),
   myListNavBtn: document.getElementById("myListNavBtn"),
@@ -1414,6 +1415,7 @@ async function selectArticle(id) {
   renderReaderMeta(article);
   els.readerSourceLink.href = isSafeHttpUrl(article.url) ? article.url : "#";
   els.readerBody.innerHTML = article.content_html || `<p>${escapeHtml(article.summary || "No preview available.")}</p>`;
+  showFullTextNote(article.used_full_text ? hostOf(article.url) : null);
   updateSaveBtn(!!article.is_saved);
   updateReadToggleBtn(true);
   highlightSavedSnippets(article.id, token);
@@ -1437,6 +1439,55 @@ async function selectArticle(id) {
     scheduleProgressSave(id, fraction);
   };
   els.readerPane.addEventListener("scroll", readerScrollHandler);
+
+  // Never tried, and the feed gave an excerpt: go and get the rest while it's being read.
+  if (article.full_status === null && !article.used_full_text) fillInFullText(article, token);
+}
+
+// --- Full article text ---
+
+// Articles the server has already tried are marked, so this only runs once per article; a failure
+// is silent, because nobody asked for it and the excerpt is still perfectly readable.
+async function fillInFullText(article, token) {
+  showFullTextNote(null, "Looking for the full article…");
+  let result;
+  try {
+    result = await api(`/api/articles/${article.id}/full`, { method: "POST" });
+  } catch {
+    if (token === selectRequestToken) showFullTextNote(null);
+    return;
+  }
+  if (token !== selectRequestToken) return;
+  if (result.status !== "ok" || !result.content_html) {
+    showFullTextNote(null);
+    return;
+  }
+  const atTop = els.readerPane.scrollTop < 40;
+  els.readerBody.innerHTML = result.content_html;
+  currentArticle = { ...currentArticle, content_html: result.content_html, used_full_text: true };
+  renderReaderMeta(currentArticle); // the reading time was estimated from the excerpt
+  showFullTextNote(hostOf(article.url));
+  highlightSavedSnippets(article.id, token);
+  // The body just grew; anything but a fresh open would land somewhere arbitrary.
+  if (atTop) els.readerPane.scrollTop = 0;
+}
+
+function showFullTextNote(host, pending) {
+  if (pending) {
+    els.fullTextNote.textContent = pending;
+    els.fullTextNote.hidden = false;
+    return;
+  }
+  els.fullTextNote.textContent = host ? `Full text from ${host}` : "";
+  els.fullTextNote.hidden = !host;
+}
+
+function hostOf(url) {
+  try {
+    return new URL(url).hostname.replace(/^www\./, "");
+  } catch {
+    return null;
+  }
 }
 
 // --- Saved snippets, highlighted in the article they came from ---

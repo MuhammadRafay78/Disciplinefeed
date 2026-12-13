@@ -17,6 +17,9 @@ A personal RSS reader for discipline, focus and self-improvement writing, plus a
   articles against the profile. Each suggestion says who recommended it and which of your topics it
   matched. Subscribe or say "not interested" (which is remembered). It refreshes once a day, or on
   demand.
+- **Full article text**: feeds that only publish an excerpt get filled in from the original page.
+  Open one and the rest arrives while you read; the reader says where it came from. The feed's own
+  copy is never overwritten, and a page that can't be read leaves the excerpt exactly as it was.
 - **Podcasts**: read a YouTube channel instead of listening to it. Paste a channel URL or
   `@handle` (it comes pre-filled with **Founders**) and every episode becomes an ordinary article
   with its transcript, built from the channel's captions and broken into paragraphs on the pauses
@@ -115,6 +118,8 @@ src/tasteStore.ts       The D1 side of the profile and suggestions
 src/youtube.ts          Channel lookup, episode lists, caption fetching
 src/transcript.ts       Turning captions into readable paragraphs (pure)
 src/podcast.ts          The D1 side of podcasts: episodes as articles, transcript backfill
+src/extract.ts          Finding the article body in a web page (pure)
+src/fulltext.ts         Fetching and storing full text for truncated feeds
 src/pagination.ts       Article list cursors
 public/                 The web app (plain HTML/CSS/JS, no build step)
 public/sw.js            Service worker for offline reading (network-first)
@@ -127,6 +132,28 @@ for everything that needs a real Worker runtime — the API routes, the SQL they
 HTMLRewriter sanitizer, and the suggestion pipeline (with the network stubbed). `npm test` runs
 both. A module that imports another `src/` module relatively belongs in `test/worker/`, because
 Node's type stripping can't resolve extensionless imports.
+
+### A note on full article text
+
+Extraction works on the page's HTML as a string (`src/extract.ts`) rather than with HTMLRewriter,
+because picking the body means comparing candidate blocks against each other and a streaming
+rewriter only ever sees one element at a time. Candidates are the usual body wrappers
+(`entry-content`, `available-content`, `itemprop="articleBody"`, …), then `<article>`, then
+`<main>`; each is scored on how much prose it holds, discounting link text, with a bonus for how
+specific the wrapper is. What wins still goes through `sanitizeHtml` before it is stored.
+
+Two guards keep a bad extraction out of the database: it has to be half again as long as the
+feed's copy **and** longer by 600 characters, and the feed's own words have to turn up in it. The
+second catches the case length can't — a redirect, an index page or a paywall whose navigation is
+the biggest article-shaped block on the page.
+
+Every attempt is recorded in `full_status` (`ok`, `thin`, `error`), so a page that can't be read is
+tried once rather than on every run. Clearing that column is what makes an article eligible again:
+
+```sh
+npx wrangler d1 execute disciplinefeed-db --remote \
+  --command="UPDATE articles SET full_status = NULL, full_html = NULL, full_text = NULL WHERE id = 123"
+```
 
 ### A note on YouTube transcripts
 

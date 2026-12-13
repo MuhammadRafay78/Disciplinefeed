@@ -928,6 +928,13 @@ kbd {
   font-variant-numeric: tabular-nums;
 }
 
+.full-text-note {
+  margin: 0 0 1.4em;
+  font-size: 12px;
+  letter-spacing: 0.02em;
+  color: var(--text-faint);
+}
+
 .reader-body {
   font-family: var(--font-read);
   font-size: var(--reader-font-size);

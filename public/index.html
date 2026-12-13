@@ -75,6 +75,15 @@
           <span class="feed-icon">⚡</span>
           <span class="feed-label">Discover</span>
         </button>
+        <button class="feed-item" id="podcastsNavBtn">
+          <span class="feed-icon">▶</span>
+          <span class="feed-label">Podcasts</span>
+        </button>
+        <button class="feed-item" id="forYouNavBtn">
+          <span class="feed-icon">◉</span>
+          <span class="feed-label">For you</span>
+          <span id="forYouCount" class="nav-count" hidden></span>
+        </button>
       </nav>
 
       <div id="streakCard" class="streak-card" hidden>
@@ -185,6 +194,8 @@
             </div>
           </div>
         </header>
+        <!-- Says where the body came from when it isn't the feed's own copy (see src/fulltext.ts). -->
+        <p id="fullTextNote" class="full-text-note" hidden></p>
         <div id="readerBody" class="reader-body"></div>
       </article>
     </section>
@@ -225,6 +236,75 @@
         <p class="empty-state-body">Select text while reading an article and tap "+ Add to …", or jot a note above.</p>
       </div>
     </section>
+
+    <!-- Authors you don't read yet, found from what you actually read (see src/suggest.ts). -->
+    <section id="forYouPane" class="foryou-pane" hidden>
+      <div class="foryou-header">
+        <div>
+          <h2>For you</h2>
+          <p id="forYouMeta" class="list-meta"></p>
+        </div>
+        <button id="findAuthorsBtn" class="toolbar-btn">Find new authors</button>
+      </div>
+
+      <div id="tasteCard" class="taste-card" hidden>
+        <div class="taste-card-head">
+          <h3>What you actually read</h3>
+          <button id="tasteExplainBtn" class="taste-explain" aria-expanded="false" title="How this is worked out">?</button>
+        </div>
+        <p id="tasteCounts" class="taste-counts"></p>
+        <div id="tasteTerms" class="taste-terms"></div>
+        <p id="tasteExplain" class="taste-explain-text" hidden>
+          Worked out from what you do, not what you subscribe to: a line you pull into a script counts
+          most, then saving, then finishing an article. Opening something and leaving straight away
+          counts against it. Topics shared by everything you read are ignored, because they don't tell
+          these apart.
+        </p>
+        <div id="tasteFeeds" class="taste-feeds"></div>
+      </div>
+
+      <div id="forYouList" class="foryou-list"></div>
+
+      <div id="forYouEmpty" class="empty-state" hidden>
+        <p class="empty-state-title">Nothing suggested yet</p>
+        <p id="forYouEmptyBody" class="empty-state-body">Read, save and quote a few articles first — the suggestions come from what you actually do, so there has to be something to learn from.</p>
+      </div>
+    </section>
+
+    <!-- YouTube channels read as episode transcripts (see src/podcast.ts). -->
+    <section id="podcastsPane" class="foryou-pane" hidden>
+      <div class="foryou-header">
+        <div>
+          <h2>Podcasts</h2>
+          <p id="podcastsMeta" class="list-meta">Read episodes instead of listening to them.</p>
+        </div>
+        <button id="fetchTranscriptsBtn" class="toolbar-btn" hidden>Fetch transcripts now</button>
+      </div>
+
+      <form id="addPodcastForm" class="add-podcast-form">
+        <input
+          id="podcastUrlInput"
+          type="text"
+          placeholder="YouTube channel URL or @handle"
+          value="@FoundersPodcast"
+          required
+        />
+        <button type="submit">Add channel</button>
+      </form>
+      <p id="addPodcastError" class="error-text" hidden></p>
+      <p class="podcast-hint">
+        Episodes become articles: readable, searchable, and you can pull lines straight into My List.
+        Transcripts come from YouTube's captions and fill in over the following hours.
+      </p>
+
+      <div id="podcastList" class="podcast-list"></div>
+
+      <div id="podcastsEmpty" class="empty-state" hidden>
+        <p class="empty-state-title">No podcasts yet</p>
+        <p class="empty-state-body">Add a YouTube channel above and its episodes will show up here as readable transcripts.</p>
+      </div>
+    </section>
+
   </div>
 
   <div id="prompter" class="prompter" role="dialog" aria-modal="true" aria-label="Teleprompter" hidden>
@@ -279,7 +359,7 @@
         <dt><kbd>/</kbd></dt><dd>Search</dd>
         <dt><kbd>r</kbd></dt><dd>Refresh all feeds</dd>
         <dt><kbd>Shift</kbd> + <kbd>A</kbd></dt><dd>Mark all as read</dd>
-        <dt><kbd>g</kbd> then <kbd>a</kbd> / <kbd>u</kbd> / <kbd>s</kbd> / <kbd>l</kbd> / <kbd>d</kbd></dt><dd>Go to All / Unread / Saved / My List / Discover</dd>
+        <dt><kbd>g</kbd> then <kbd>a</kbd> / <kbd>u</kbd> / <kbd>s</kbd> / <kbd>l</kbd> / <kbd>d</kbd> / <kbd>f</kbd> / <kbd>p</kbd></dt><dd>Go to All / Unread / Saved / My List / Discover / For you / Podcasts</dd>
         <dt><kbd>Esc</kbd></dt><dd>Close / leave search</dd>
       </dl>
       <button id="shortcutsCloseBtn" class="toolbar-btn">Close</button>

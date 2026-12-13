@@ -10,6 +10,23 @@ A personal RSS reader for discipline, focus and self-improvement writing, plus a
 - Reader with reading progress, a **Continue Reading** list, saved articles, unread counts, search and mark-all-read.
 - A **reading streak** in the sidebar: consecutive days you've opened at least one article, plus the last 7 days at a glance.
 - **Discover**: track topic keywords to surface the best-matching articles across your subscriptions, and find new Substacks for a topic.
+- **For you**: authors you don't read yet, found from what you actually read. The app builds a
+  taste profile from your behaviour — a line pulled into a script counts most, then saving, then
+  finishing an article; opening something and leaving straight away counts against it — then asks
+  the publications you read most who *they* recommend, fetches those feeds and ranks their recent
+  articles against the profile. Each suggestion says who recommended it and which of your topics it
+  matched. Subscribe or say "not interested" (which is remembered). It refreshes once a day, or on
+  demand.
+- **Full article text**: feeds that only publish an excerpt get filled in from the original page.
+  Open one and the rest arrives while you read; the reader says where it came from. The feed's own
+  copy is never overwritten, and a page that can't be read leaves the excerpt exactly as it was.
+- **Podcasts**: read a YouTube channel instead of listening to it. Paste a channel URL or
+  `@handle` (it comes pre-filled with **Founders**) and every episode becomes an ordinary article
+  with its transcript, built from the channel's captions and broken into paragraphs on the pauses
+  in speech. Episodes are searchable, readable offline, and you can pull lines straight into My
+  List like any other article. New episodes arrive with the normal 30-minute refresh; transcripts
+  fill in behind them, a batch at a time. The card shows how far along that is, and an episode with
+  no captions still opens with its description.
 - **My List**: select text while reading and tap **+ Add to my list**, or jot your own notes. Drag snippets into order, check the word count and estimated speaking time, then **Copy all** (or download as Markdown) to get a script draft with a sources list. **Clear** empties a script, with Undo.
 - **Multiple scripts**: keep a separate script per video. New snippets go to the script you last selected (the "+ Add to …" button names it, and it's the same on every device). Rename, duplicate (e.g. to cut a shorter version) or delete a script, and move a snippet between scripts.
 - **Offline reading**: articles you've opened, plus everything Saved or in Continue Reading, stay readable without a connection, along with your lists and scripts. Changes still need a connection. Online, the app always loads fresh from the network, so a deploy shows up on the next reload.
@@ -26,7 +43,7 @@ A personal RSS reader for discipline, focus and self-improvement writing, plus a
 | `/` | Search |
 | `r` | Refresh all feeds |
 | `Shift` + `A` | Mark all as read |
-| `g` then `a` / `u` / `s` / `l` / `d` | Go to All / Unread / Saved / My List / Discover |
+| `g` then `a` / `u` / `s` / `l` / `d` / `f` / `p` | Go to All / Unread / Saved / My List / Discover / For you / Podcasts |
 | `?` | Show shortcuts |
 
 In My List, focus a snippet's grip handle and press `↑` / `↓` to move it.
@@ -77,6 +94,9 @@ npx wrangler d1 execute disciplinefeed-db --remote --file=./migrations/<file>.sq
 | `0007_article_text.sql` | Full-text search (older articles are indexed in the background, 50 per refresh) |
 | `0008_reading_log.sql` | Reading streak |
 | `0009_scripts.sql` | Multiple scripts (existing snippets become a script called "My List") |
+| `0010_suggestions.sql` | Suggested authors and articles for **For you** |
+| `0011_article_full_text.sql` | Full article text for feeds that only publish an excerpt |
+| `0012_podcasts.sql` | **Podcasts**: YouTube channels and episode transcripts |
 
 These run with `d1 execute`, not `wrangler d1 migrations apply`, because the database predates migration tracking. Running one twice is harmless: it either does nothing or stops with a "duplicate column" error.
 
@@ -92,11 +112,91 @@ src/feeds.ts            Fetching, autodiscovery, conditional GET, storing articl
 src/parse.ts            RSS/Atom parsing and HTML sanitizing
 src/discover.ts         Topic scoring for Discover
 src/discoverSources.ts  Finding Substacks for a topic
+src/taste.ts            Taste profile: engagement weighting and term scoring (pure)
+src/suggest.ts          Finding new authors and ranking their articles (pure + fetch deps)
+src/tasteStore.ts       The D1 side of the profile and suggestions
+src/youtube.ts          Channel lookup, episode lists, caption fetching
+src/transcript.ts       Turning captions into readable paragraphs (pure)
+src/podcast.ts          The D1 side of podcasts: episodes as articles, transcript backfill
+src/extract.ts          Finding the article body in a web page (pure)
+src/fulltext.ts         Fetching and storing full text for truncated feeds
 src/pagination.ts       Article list cursors
 public/                 The web app (plain HTML/CSS/JS, no build step)
 public/sw.js            Service worker for offline reading (network-first)
-test/                   Unit tests (node:test)
+test/                   Unit tests for pure modules (node:test)
+test/worker/            Route and integration tests (vitest, real workerd + D1)
 ```
+
+Checks run as two suites: `npm run test:unit` for the pure modules, and `npm run test:worker`
+for everything that needs a real Worker runtime — the API routes, the SQL they run, the
+HTMLRewriter sanitizer, and the suggestion pipeline (with the network stubbed). `npm test` runs
+both. A module that imports another `src/` module relatively belongs in `test/worker/`, because
+Node's type stripping can't resolve extensionless imports.
+
+### A note on full article text
+
+Extraction works on the page's HTML as a string (`src/extract.ts`) rather than with HTMLRewriter,
+because picking the body means comparing candidate blocks against each other and a streaming
+rewriter only ever sees one element at a time. Candidates are the usual body wrappers
+(`entry-content`, `available-content`, `itemprop="articleBody"`, …), then `<article>`, then
+`<main>`; each is scored on how much prose it holds, discounting link text, with a bonus for how
+specific the wrapper is. What wins still goes through `sanitizeHtml` before it is stored.
+
+Two guards keep a bad extraction out of the database: it has to be half again as long as the
+feed's copy **and** longer by 600 characters, and the feed's own words have to turn up in it. The
+second catches the case length can't — a redirect, an index page or a paywall whose navigation is
+the biggest article-shaped block on the page.
+
+Every attempt is recorded in `full_status` (`ok`, `thin`, `error`), so a page that can't be read is
+tried once rather than on every run. Clearing that column is what makes an article eligible again:
+
+```sh
+npx wrangler d1 execute disciplinefeed-db --remote \
+  --command="UPDATE articles SET full_status = NULL, full_html = NULL, full_text = NULL WHERE id = 123"
+```
+
+### A note on YouTube transcripts
+
+Episodes are stored as ordinary articles under an ordinary feed row marked `kind = 'youtube'`,
+whose URL is the channel's Atom feed. The normal refresh then picks up new episodes with no
+special case, and everything that works on an article — search, offline, progress, My List —
+works on an episode for free.
+
+Two things are worth knowing before you rely on it:
+
+- **Captions can be refused.** YouTube increasingly blocks caption requests coming from
+  datacenter IPs, which is what a Worker has. A refusal looks like an empty `200`, so it's
+  recorded as `transcript_status = 'blocked'` rather than mistaken for a video with no captions.
+  Either way the episode stays browsable with its description, and you can press **Fetch
+  transcripts now** to retry a batch. This has not been exercised against YouTube from a deployed
+  Worker — the sandbox this was built in can't reach `youtube.com`, so that path is covered by
+  fixtures, not by a live call.
+- **The back catalogue needs an API key.** A channel's Atom feed only carries its latest ~15
+  videos. Without a key that's all you get, and the rest arrive as they're published. With one,
+  **Import older episodes** walks the channel's uploads playlist and brings in everything:
+
+  ```sh
+  npx wrangler secret put YOUTUBE_API_KEY
+  ```
+
+  A free key from the Google Cloud console with the YouTube Data API v3 enabled is enough; a full
+  back catalogue costs a handful of the daily quota. The button only appears when a key is set.
+
+Auto-generated captions carry a short note at the top of the transcript saying so, because they
+mis-hear names and have no punctuation of their own.
+
+### A note on Substack's API
+
+`src/discoverSources.ts` uses two endpoints that are stable and confirmed in production:
+`/api/v1/categories` and `/api/v1/category/public/{id}/all`.
+
+**For you** also tries the publication *recommendation* endpoints, which Substack does not
+document. Those responses are parsed tolerantly (any publication-shaped object found anywhere in
+the JSON), and every recommendation call is best-effort: if it 404s, changes shape or rate-limits,
+discovery logs nothing and falls back to the category path, so the feature degrades instead of
+breaking. If recommendations stop producing results, check `recommendations_found` on the latest
+row in `suggestion_runs` — zero there, with suggestions still appearing, means the fallback is
+carrying the feature.
 
 ## Privacy
 

@@ -68,6 +68,7 @@ const els = {
   readerProgressFill: document.getElementById("readerProgressFill"),
   readerSourceLink: document.getElementById("readerSourceLink"),
   readerBody: document.getElementById("readerBody"),
+  fullTextNote: document.getElementById("fullTextNote"),
   saveBtn: document.getElementById("saveBtn"),
   readToggleBtn: document.getElementById("readToggleBtn"),
   myListNavBtn: document.getElementById("myListNavBtn"),
@@ -77,6 +78,29 @@ const els = {
   topicAddInput: document.getElementById("topicAddInput"),
   topicChips: document.getElementById("topicChips"),
   discoverEmptyState: document.getElementById("discoverEmptyState"),
+  podcastsNavBtn: document.getElementById("podcastsNavBtn"),
+  podcastsPane: document.getElementById("podcastsPane"),
+  podcastsMeta: document.getElementById("podcastsMeta"),
+  podcastList: document.getElementById("podcastList"),
+  podcastsEmpty: document.getElementById("podcastsEmpty"),
+  addPodcastForm: document.getElementById("addPodcastForm"),
+  podcastUrlInput: document.getElementById("podcastUrlInput"),
+  addPodcastError: document.getElementById("addPodcastError"),
+  fetchTranscriptsBtn: document.getElementById("fetchTranscriptsBtn"),
+  forYouNavBtn: document.getElementById("forYouNavBtn"),
+  forYouCount: document.getElementById("forYouCount"),
+  forYouPane: document.getElementById("forYouPane"),
+  forYouMeta: document.getElementById("forYouMeta"),
+  forYouList: document.getElementById("forYouList"),
+  forYouEmpty: document.getElementById("forYouEmpty"),
+  forYouEmptyBody: document.getElementById("forYouEmptyBody"),
+  findAuthorsBtn: document.getElementById("findAuthorsBtn"),
+  tasteCard: document.getElementById("tasteCard"),
+  tasteCounts: document.getElementById("tasteCounts"),
+  tasteTerms: document.getElementById("tasteTerms"),
+  tasteFeeds: document.getElementById("tasteFeeds"),
+  tasteExplainBtn: document.getElementById("tasteExplainBtn"),
+  tasteExplain: document.getElementById("tasteExplain"),
   sourceSuggestions: document.getElementById("sourceSuggestions"),
   notebookPane: document.getElementById("notebookPane"),
   notebookAddForm: document.getElementById("notebookAddForm"),
@@ -246,6 +270,12 @@ function openDiscover() {
   enterMobileScreen("list", "Discover");
 }
 
+function openForYou() {
+  flushProgress();
+  setView("foryou");
+  enterMobileScreen("list", "For you");
+}
+
 function updateStaticFilterActive() {
   const items = document.querySelectorAll(".sidebar > .feed-list:first-of-type .feed-item");
   const inFeed = state.view === "feed";
@@ -259,6 +289,8 @@ function updateStaticFilterActive() {
   setActive(items[2], inFeed && state.feedId === null && state.filter === "saved");
   setActive(els.myListNavBtn, state.view === "notebook");
   setActive(els.discoverNavBtn, state.view === "discover");
+  setActive(els.forYouNavBtn, state.view === "foryou");
+  setActive(els.podcastsNavBtn, state.view === "podcasts");
   els.feedList.querySelectorAll(".feed-row").forEach((row) => {
     setActive(row.querySelector(".feed-item"), inFeed && Number(row.dataset.feedId) === state.feedId);
   });
@@ -272,9 +304,13 @@ function setView(view) {
   els.articleListPane.hidden = !inFeedLike;
   els.readerPane.hidden = !inFeedLike;
   els.notebookPane.hidden = view !== "notebook";
+  els.forYouPane.hidden = view !== "foryou";
+  els.podcastsPane.hidden = view !== "podcasts";
   els.topicsBar.hidden = view !== "discover";
   if (view === "notebook") loadHighlights().catch((err) => toast(err.message, "error"));
   if (view === "discover") loadTopics().catch((err) => toast(err.message, "error"));
+  if (view === "foryou") loadForYou().catch((err) => toast(err.message, "error"));
+  if (view === "podcasts") loadPodcasts().catch((err) => toast(err.message, "error"));
   updateStaticFilterActive();
   updateListHeader();
 }
@@ -941,6 +977,409 @@ els.topicAddForm.addEventListener("submit", async (e) => {
   }
 });
 
+// --- Podcasts: YouTube channels read as episode transcripts ---
+
+let podcastsLoaded = false;
+let podcastsHaveApiKey = false;
+
+function openPodcasts() {
+  flushProgress();
+  setView("podcasts");
+  enterMobileScreen("list", "Podcasts");
+}
+
+async function loadPodcasts(force = false) {
+  if (podcastsLoaded && !force) return;
+  const data = await api("/api/podcasts");
+  podcastsLoaded = true;
+  renderPodcasts(data);
+}
+
+function renderPodcasts(data) {
+  const podcasts = data.podcasts || [];
+  if ("hasApiKey" in data) podcastsHaveApiKey = data.hasApiKey;
+  els.podcastList.innerHTML = "";
+  els.podcastsEmpty.hidden = podcasts.length > 0;
+
+  // The field is pre-filled with the channel this was built for; once something is in the list
+  // the suggestion is in the way, since re-submitting it only errors.
+  if (podcasts.length && els.podcastUrlInput.value === els.podcastUrlInput.defaultValue) {
+    els.podcastUrlInput.value = "";
+  }
+
+  const pending = podcasts.reduce((sum, p) => sum + (p.pending || 0), 0);
+  els.fetchTranscriptsBtn.hidden = pending === 0;
+  els.podcastsMeta.textContent = podcasts.length
+    ? pending
+      ? `${plural(pending, "episode")} still waiting for a transcript`
+      : "Every episode has its transcript."
+    : "Read episodes instead of listening to them.";
+
+  for (const podcast of podcasts) els.podcastList.appendChild(podcastCard(podcast, podcastsHaveApiKey));
+}
+
+function podcastCard(podcast, hasApiKey) {
+  const card = document.createElement("article");
+  card.className = "author-card";
+
+  const head = document.createElement("header");
+  head.className = "author-head";
+  head.innerHTML = `
+    <div class="author-id">
+      <span class="author-avatar" aria-hidden="true"></span>
+      <div>
+        <h3 class="author-name"></h3>
+        <p class="podcast-counts"></p>
+      </div>
+    </div>
+  `;
+  head.querySelector(".author-name").textContent = podcast.title;
+  const avatar = head.querySelector(".author-avatar");
+  avatar.textContent = avatarInitial(podcast.title);
+  avatar.style.background = avatarColor(podcast.title);
+
+  const counts = [`${plural(podcast.episodes, "episode")}`, `${podcast.withTranscript} with transcripts`];
+  if (podcast.pending) counts.push(`${podcast.pending} waiting`);
+  if (podcast.unavailable) counts.push(`${podcast.unavailable} unavailable`);
+  head.querySelector(".podcast-counts").textContent = counts.join(" · ");
+
+  const actions = document.createElement("div");
+  actions.className = "author-actions";
+  const openBtn = document.createElement("button");
+  openBtn.className = "author-subscribe";
+  openBtn.textContent = "Read episodes";
+  openBtn.addEventListener("click", () => setFilter(podcast.feedId, null));
+  actions.appendChild(openBtn);
+
+  // Only offered when a key is configured, since without one it can't do anything.
+  if (hasApiKey) {
+    const syncBtn = document.createElement("button");
+    syncBtn.className = "author-dismiss";
+    syncBtn.textContent = "Import older episodes";
+    syncBtn.addEventListener("click", async () => {
+      syncBtn.disabled = true;
+      syncBtn.textContent = "Importing…";
+      try {
+        const data = await api(`/api/podcasts/${podcast.feedId}/sync`, { method: "POST" });
+        toast(data.added ? `Imported ${plural(data.added, "episode")}` : "No older episodes found");
+        renderPodcasts(data);
+        await loadFeeds();
+      } catch (err) {
+        toast(err.message, "error");
+        syncBtn.disabled = false;
+        syncBtn.textContent = "Import older episodes";
+      }
+    });
+    actions.appendChild(syncBtn);
+  }
+  head.appendChild(actions);
+  card.appendChild(head);
+
+  // A transcript per episode is the point, so show how far along that is.
+  if (podcast.episodes > 0) {
+    const done = podcast.withTranscript + podcast.unavailable;
+    const bar = document.createElement("div");
+    bar.className = "podcast-progress";
+    bar.innerHTML = `<div class="podcast-progress-fill"></div>`;
+    bar.querySelector(".podcast-progress-fill").style.width = `${Math.round((done / podcast.episodes) * 100)}%`;
+    card.appendChild(bar);
+  }
+
+  if (podcast.unavailable) {
+    const note = document.createElement("p");
+    note.className = "podcast-note";
+    note.textContent =
+      `${plural(podcast.unavailable, "episode")} had no transcript available — either the video has no ` +
+      "captions, or YouTube refused the request. Those episodes still open with their description.";
+    card.appendChild(note);
+  }
+
+  return card;
+}
+
+async function fetchTranscriptsNow() {
+  els.fetchTranscriptsBtn.disabled = true;
+  els.fetchTranscriptsBtn.textContent = "Fetching…";
+  try {
+    const data = await api("/api/transcripts/fetch", { method: "POST" });
+    renderPodcasts(data);
+    if (data.stored) toast(`Added ${plural(data.stored, "transcript")}`);
+    else if (data.attempted) toast("No transcripts available for that batch", "info", 5000);
+    else toast("Nothing waiting");
+  } catch (err) {
+    toast(err.message, "error");
+  } finally {
+    els.fetchTranscriptsBtn.disabled = false;
+    els.fetchTranscriptsBtn.textContent = "Fetch transcripts now";
+  }
+}
+
+els.podcastsNavBtn.addEventListener("click", openPodcasts);
+els.fetchTranscriptsBtn.addEventListener("click", fetchTranscriptsNow);
+
+els.addPodcastForm.addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const url = els.podcastUrlInput.value.trim();
+  if (!url) return;
+  const submitBtn = els.addPodcastForm.querySelector("button");
+  submitBtn.disabled = true;
+  submitBtn.textContent = "Adding…";
+  els.addPodcastError.hidden = true;
+  try {
+    const result = await api("/api/podcasts", { method: "POST", body: JSON.stringify({ url }) });
+    els.podcastUrlInput.value = "";
+    const scope = result.wholeCatalogue ? "the whole back catalogue" : "the latest episodes";
+    toast(`Added ${result.title} — ${plural(result.episodes, "episode")} from ${scope}`);
+    await Promise.all([loadPodcasts(true), loadFeeds()]);
+  } catch (err) {
+    els.addPodcastError.textContent = err.message;
+    els.addPodcastError.hidden = false;
+  } finally {
+    submitBtn.disabled = false;
+    submitBtn.textContent = "Add channel";
+  }
+});
+
+// --- For you: authors you don't read yet, found from what you actually read ---
+
+let forYouLoaded = false;
+
+async function loadForYou(force = false) {
+  if (forYouLoaded && !force) return;
+  const [profile, suggestions] = await Promise.all([api("/api/taste"), api("/api/suggestions")]);
+  forYouLoaded = true;
+  renderTaste(profile);
+  renderSuggestions(suggestions);
+}
+
+function renderTaste(profile) {
+  const { counts, terms, feeds } = profile;
+  const hasHistory = counts.engaged > 0;
+  els.tasteCard.hidden = !hasHistory;
+  if (!hasHistory) return;
+
+  const parts = [`${plural(counts.engaged, "article")} read`];
+  if (counts.snippets) parts.push(`${plural(counts.snippets, "line")} quoted`);
+  if (counts.saved) parts.push(`${plural(counts.saved, "save")}`);
+  if (counts.finished) parts.push(`${counts.finished} finished`);
+  els.tasteCounts.textContent = parts.join(" · ");
+
+  els.tasteTerms.innerHTML = "";
+  // The weights span a wide range; showing them as relative sizes reads faster than numbers.
+  const top = terms[0]?.weight || 1;
+  for (const { term, weight } of displayTerms(terms, 14)) {
+    const chip = document.createElement("span");
+    chip.className = "taste-term";
+    chip.textContent = term;
+    chip.style.setProperty("--strength", Math.max(0.35, weight / top).toFixed(2));
+    chip.title = `Relative weight ${(weight / top).toFixed(2)}`;
+    els.tasteTerms.appendChild(chip);
+  }
+
+  els.tasteFeeds.innerHTML = "";
+  if (feeds.length) {
+    const label = document.createElement("span");
+    label.className = "taste-feeds-label";
+    label.textContent = "Most read:";
+    els.tasteFeeds.appendChild(label);
+    for (const feed of feeds.slice(0, 4)) {
+      const name = document.createElement("button");
+      name.className = "taste-feed";
+      name.textContent = feed.title;
+      name.title = `Open ${feed.title}`;
+      name.addEventListener("click", () => setFilter(feed.feedId, null));
+      els.tasteFeeds.appendChild(name);
+    }
+  }
+}
+
+// The profile keeps single words as well as phrases, because both are needed to match articles.
+// Showing both is just noise: once "delayed gratification" is on screen, "delayed" and
+// "gratification" say nothing new. So a word that already appears inside a shown phrase is dropped.
+function displayTerms(terms, limit) {
+  const shown = [];
+  const coveredWords = new Set();
+  for (const entry of terms) {
+    const words = entry.term.split(" ");
+    if (words.length === 1 && coveredWords.has(entry.term)) continue;
+    shown.push(entry);
+    if (words.length > 1) for (const word of words) coveredWords.add(word);
+    if (shown.length >= limit) break;
+  }
+  return shown;
+}
+
+function renderSuggestions(data) {
+  const authors = data.authors || [];
+  els.forYouList.innerHTML = "";
+  els.forYouEmpty.hidden = authors.length > 0;
+  updateForYouCount(authors);
+
+  if (!authors.length) {
+    // A run that found nothing is different from never having looked; say which.
+    const lastRun = data.lastRun;
+    els.forYouEmptyBody.textContent = lastRun
+      ? lastRun.detail ||
+        "Nothing matched closely enough last time. Read a few more articles, then look again."
+      : "Read, save and quote a few articles first — the suggestions come from what you actually do, so there has to be something to learn from.";
+    els.forYouMeta.textContent = lastRun ? `Last looked ${formatRelative(lastRun.ran_at)}` : "";
+    return;
+  }
+
+  els.forYouMeta.textContent = data.lastRun
+    ? `${plural(authors.length, "author")} · last looked ${formatRelative(data.lastRun.ran_at)}`
+    : plural(authors.length, "author");
+
+  for (const author of authors) els.forYouList.appendChild(authorCard(author));
+}
+
+function updateForYouCount(authors) {
+  const total = authors.reduce((sum, a) => sum + (a.articles?.length || 0), 0);
+  els.forYouCount.hidden = total === 0;
+  els.forYouCount.textContent = String(total);
+}
+
+function authorCard(author) {
+  const card = document.createElement("article");
+  card.className = "author-card";
+
+  const why =
+    author.origin === "recommendation" && author.recommended_by
+      ? `Recommended by ${author.recommended_by}`
+      : "Found by topic";
+
+  const head = document.createElement("header");
+  head.className = "author-head";
+  head.innerHTML = `
+    <div class="author-id">
+      <span class="author-avatar" aria-hidden="true"></span>
+      <div>
+        <h3 class="author-name"></h3>
+        <p class="author-why"></p>
+      </div>
+    </div>
+  `;
+  head.querySelector(".author-name").textContent = author.title;
+  head.querySelector(".author-why").textContent = why;
+  const avatar = head.querySelector(".author-avatar");
+  avatar.textContent = avatarInitial(author.title);
+  avatar.style.background = avatarColor(author.title);
+
+  const actions = document.createElement("div");
+  actions.className = "author-actions";
+  const subscribeBtn = document.createElement("button");
+  subscribeBtn.className = "author-subscribe";
+  subscribeBtn.textContent = "+ Subscribe";
+  const dismissBtn = document.createElement("button");
+  dismissBtn.className = "author-dismiss";
+  dismissBtn.textContent = "Not interested";
+  actions.append(subscribeBtn, dismissBtn);
+  head.appendChild(actions);
+  card.appendChild(head);
+
+  if (author.description) {
+    const desc = document.createElement("p");
+    desc.className = "author-desc";
+    desc.textContent = author.description;
+    card.appendChild(desc);
+  }
+
+  const list = document.createElement("ul");
+  list.className = "author-articles";
+  for (const article of author.articles || []) {
+    const item = document.createElement("li");
+    const link = document.createElement("a");
+    link.href = isSafeHttpUrl(article.url) ? article.url : "#";
+    link.target = "_blank";
+    link.rel = "noopener noreferrer";
+    link.textContent = article.title;
+    item.appendChild(link);
+    if (article.matched_terms) {
+      const matched = document.createElement("span");
+      matched.className = "author-match";
+      matched.textContent = `matches ${article.matched_terms}`;
+      item.appendChild(matched);
+    }
+    const hide = document.createElement("button");
+    hide.className = "author-article-dismiss";
+    hide.textContent = "✕";
+    hide.title = "Hide this one";
+    hide.addEventListener("click", async () => {
+      try {
+        await api(`/api/suggestions/articles/${article.id}/dismiss`, { method: "POST" });
+        item.remove();
+        if (!list.children.length) card.remove();
+      } catch (err) {
+        toast(err.message, "error");
+      }
+    });
+    item.appendChild(hide);
+    list.appendChild(item);
+  }
+  card.appendChild(list);
+
+  subscribeBtn.addEventListener("click", async () => {
+    subscribeBtn.disabled = true;
+    subscribeBtn.textContent = "Adding…";
+    try {
+      await api("/api/feeds", { method: "POST", body: JSON.stringify({ url: author.feed_url }) });
+      subscribeBtn.textContent = "Added ✓";
+      // Subscribing answers the question, so the suggestion has done its job.
+      await api(`/api/suggestions/authors/${author.id}/dismiss`, { method: "POST" }).catch(() => {});
+      await loadFeeds();
+      toast(`Subscribed to ${author.title}`);
+      card.remove();
+      if (!els.forYouList.children.length) await loadForYou(true);
+    } catch (err) {
+      subscribeBtn.disabled = false;
+      subscribeBtn.textContent = "+ Subscribe";
+      toast(err.message, "error");
+    }
+  });
+
+  dismissBtn.addEventListener("click", async () => {
+    try {
+      await api(`/api/suggestions/authors/${author.id}/dismiss`, { method: "POST" });
+      card.remove();
+      toast(`Won't suggest ${author.title} again`, "info", UNDO_TOAST_MS);
+      if (!els.forYouList.children.length) await loadForYou(true);
+    } catch (err) {
+      toast(err.message, "error");
+    }
+  });
+
+  return card;
+}
+
+async function findNewAuthors() {
+  els.findAuthorsBtn.disabled = true;
+  const previous = els.findAuthorsBtn.textContent;
+  els.findAuthorsBtn.textContent = "Looking…";
+  els.forYouMeta.textContent = "Asking the publications you read who they recommend…";
+  try {
+    const data = await api("/api/suggestions/refresh", { method: "POST" });
+    renderSuggestions(data);
+    if (data.ok && data.authorsFound) {
+      toast(`Found ${plural(data.authorsFound, "author")} worth a look`);
+    } else if (data.detail) {
+      toast(data.detail, "info", 5000);
+    }
+  } catch (err) {
+    toast(err.message, "error");
+  } finally {
+    els.findAuthorsBtn.disabled = false;
+    els.findAuthorsBtn.textContent = previous;
+  }
+}
+
+els.forYouNavBtn.addEventListener("click", openForYou);
+els.findAuthorsBtn.addEventListener("click", findNewAuthors);
+els.tasteExplainBtn.addEventListener("click", () => {
+  const open = els.tasteExplain.hidden;
+  els.tasteExplain.hidden = !open;
+  els.tasteExplainBtn.setAttribute("aria-expanded", String(open));
+});
+
 // --- Reader ---
 
 async function selectArticle(id) {
@@ -976,6 +1415,7 @@ async function selectArticle(id) {
   renderReaderMeta(article);
   els.readerSourceLink.href = isSafeHttpUrl(article.url) ? article.url : "#";
   els.readerBody.innerHTML = article.content_html || `<p>${escapeHtml(article.summary || "No preview available.")}</p>`;
+  showFullTextNote(article.used_full_text ? hostOf(article.url) : null);
   updateSaveBtn(!!article.is_saved);
   updateReadToggleBtn(true);
   highlightSavedSnippets(article.id, token);
@@ -999,6 +1439,55 @@ async function selectArticle(id) {
     scheduleProgressSave(id, fraction);
   };
   els.readerPane.addEventListener("scroll", readerScrollHandler);
+
+  // Never tried, and the feed gave an excerpt: go and get the rest while it's being read.
+  if (article.full_status === null && !article.used_full_text) fillInFullText(article, token);
+}
+
+// --- Full article text ---
+
+// Articles the server has already tried are marked, so this only runs once per article; a failure
+// is silent, because nobody asked for it and the excerpt is still perfectly readable.
+async function fillInFullText(article, token) {
+  showFullTextNote(null, "Looking for the full article…");
+  let result;
+  try {
+    result = await api(`/api/articles/${article.id}/full`, { method: "POST" });
+  } catch {
+    if (token === selectRequestToken) showFullTextNote(null);
+    return;
+  }
+  if (token !== selectRequestToken) return;
+  if (result.status !== "ok" || !result.content_html) {
+    showFullTextNote(null);
+    return;
+  }
+  const atTop = els.readerPane.scrollTop < 40;
+  els.readerBody.innerHTML = result.content_html;
+  currentArticle = { ...currentArticle, content_html: result.content_html, used_full_text: true };
+  renderReaderMeta(currentArticle); // the reading time was estimated from the excerpt
+  showFullTextNote(hostOf(article.url));
+  highlightSavedSnippets(article.id, token);
+  // The body just grew; anything but a fresh open would land somewhere arbitrary.
+  if (atTop) els.readerPane.scrollTop = 0;
+}
+
+function showFullTextNote(host, pending) {
+  if (pending) {
+    els.fullTextNote.textContent = pending;
+    els.fullTextNote.hidden = false;
+    return;
+  }
+  els.fullTextNote.textContent = host ? `Full text from ${host}` : "";
+  els.fullTextNote.hidden = !host;
+}
+
+function hostOf(url) {
+  try {
+    return new URL(url).hostname.replace(/^www\./, "");
+  } catch {
+    return null;
+  }
 }
 
 // --- Saved snippets, highlighted in the article they came from ---
@@ -2189,6 +2678,8 @@ const GO_TO = {
   s: () => setFilter(null, "saved"),
   l: openNotebook,
   d: openDiscover,
+  f: openForYou,
+  p: openPodcasts,
 };
 
 let awaitingGoTo = false;
@@ -2247,9 +2738,9 @@ document.addEventListener("keydown", (e) => {
     return;
   }
 
-  // The reader keeps its last article while My List is open; don't act on it from there.
+  // The reader keeps its last article while My List, For You or Podcasts is open; don't act on it there.
   const inReader = (fn) => () => {
-    if (state.view !== "notebook") fn();
+    if (state.view === "feed" || state.view === "discover") fn();
   };
   const actions = {
     j: () => moveSelection(1),

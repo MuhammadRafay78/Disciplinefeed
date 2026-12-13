@@ -7,7 +7,11 @@ CREATE TABLE IF NOT EXISTS feeds (
   last_fetched_at TEXT,
   last_status TEXT,
   etag TEXT,
-  last_modified TEXT
+  last_modified TEXT,
+  -- 'rss', or 'youtube' for a channel read as episode transcripts (see src/podcast.ts).
+  kind TEXT NOT NULL DEFAULT 'rss',
+  -- The YouTube channel id, for looking up new episodes.
+  external_id TEXT
 );
 
 CREATE TABLE IF NOT EXISTS articles (
@@ -29,6 +33,17 @@ CREATE TABLE IF NOT EXISTS articles (
   sort_at TEXT,
   -- Plain text of content_html, for search ('' when there is no body).
   content_text TEXT,
+  -- Full article fetched from the original page, for feeds that only publish an excerpt. Separate
+  -- from content_html so the feed's own version is never overwritten (see src/fulltext.ts).
+  full_html TEXT,
+  full_text TEXT,
+  -- NULL = never attempted, 'ok' = extracted, 'thin' = no better than the feed's copy,
+  -- 'error' = fetch or extraction failed (not retried).
+  full_status TEXT,
+  full_fetched_at TEXT,
+  -- For episode transcripts: NULL on ordinary articles, else 'pending', 'ok', 'none',
+  -- 'blocked' or 'error'.
+  transcript_status TEXT,
   UNIQUE(feed_id, guid)
 );
 
@@ -37,6 +52,8 @@ CREATE INDEX IF NOT EXISTS idx_articles_feed ON articles(feed_id);
 CREATE INDEX IF NOT EXISTS idx_articles_sort ON articles(sort_at DESC, id DESC);
 CREATE INDEX IF NOT EXISTS idx_articles_feed_sort ON articles(feed_id, sort_at DESC, id DESC);
 CREATE INDEX IF NOT EXISTS idx_articles_needs_text ON articles(id) WHERE content_text IS NULL;
+CREATE INDEX IF NOT EXISTS idx_articles_needs_full ON articles(id) WHERE full_status IS NULL;
+CREATE INDEX IF NOT EXISTS idx_articles_needs_transcript ON articles(id) WHERE transcript_status = 'pending';
 
 -- Snippets the user selects from articles, plus freeform notes, for drafting scripts.
 -- No FK to articles: notes should survive even if the source feed/article is later removed.
@@ -75,4 +92,49 @@ CREATE TABLE IF NOT EXISTS reading_log (
   day TEXT NOT NULL,
   article_id INTEGER NOT NULL,
   PRIMARY KEY (day, article_id)
+);
+
+-- Authors you don't read yet, found from the taste profile (see src/suggest.ts), plus their
+-- best-matching articles.
+CREATE TABLE IF NOT EXISTS suggested_authors (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  title TEXT NOT NULL,
+  feed_url TEXT NOT NULL UNIQUE,
+  site_url TEXT,
+  description TEXT,
+  -- 'recommendation' (a publication you read recommends them) or 'category' (directory browse).
+  origin TEXT NOT NULL DEFAULT 'category',
+  -- Which of your subscriptions recommended them, for "because you read X".
+  recommended_by TEXT,
+  score REAL NOT NULL DEFAULT 0,
+  discovered_at TEXT NOT NULL DEFAULT (datetime('now')),
+  -- Set when you say "not interested"; the row stays so they're never suggested again.
+  dismissed_at TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_suggested_authors_score ON suggested_authors(score DESC);
+
+CREATE TABLE IF NOT EXISTS suggested_articles (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  author_id INTEGER NOT NULL REFERENCES suggested_authors(id) ON DELETE CASCADE,
+  title TEXT NOT NULL,
+  url TEXT NOT NULL UNIQUE,
+  published_at TEXT,
+  summary TEXT,
+  score REAL NOT NULL DEFAULT 0,
+  -- The profile terms this article matched, comma-separated, so the UI can say why.
+  matched_terms TEXT,
+  discovered_at TEXT NOT NULL DEFAULT (datetime('now')),
+  dismissed_at TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_suggested_articles_author ON suggested_articles(author_id);
+CREATE INDEX IF NOT EXISTS idx_suggested_articles_score ON suggested_articles(score DESC);
+
+-- One row per discovery run, so the app can say when it last looked and what happened.
+CREATE TABLE IF NOT EXISTS suggestion_runs (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  ran_at TEXT NOT NULL DEFAULT (datetime('now')),
+  ok INTEGER NOT NULL DEFAULT 1,
+  detail TEXT,
+  authors_found INTEGER NOT NULL DEFAULT 0,
+  recommendations_found INTEGER NOT NULL DEFAULT 0
 );

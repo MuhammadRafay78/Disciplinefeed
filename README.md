@@ -77,26 +77,26 @@ npm test
 
 ## Deploying
 
-Merging to `main` deploys. `.github/workflows/deploy.yml` runs the three checks and, only if
-they pass, `wrangler deploy` — so a red test can't ship. Watch it under the repo's **Actions**
-tab.
+Merging to `main` deploys. Cloudflare **Workers Builds** is connected to this repository and
+builds the `main` branch itself — there is no deploy secret in GitHub and no token to rotate.
+Settings and build logs live in the Cloudflare dashboard under **Workers & Pages →
+disciplinefeed → Settings → Builds**, and finished deploys are listed under **Deployments**.
 
-It needs one repository secret, under **Settings → Secrets and variables → Actions**:
+CI still runs `typecheck`, `check:client` and `test` on every pull request, so a red branch is
+visible before it merges. The deploy itself doesn't re-run them unless the build command on
+Cloudflare does — setting that command to `npm ci && npm test && npx wrangler deploy` makes a
+failing test block the deploy as well.
 
-| Secret | Where it comes from |
-| --- | --- |
-| `CLOUDFLARE_API_TOKEN` | Cloudflare dashboard → My Profile → API Tokens → Create Token → **Edit Cloudflare Workers** template |
-| `CLOUDFLARE_ACCOUNT_ID` | Only if the token can see more than one Cloudflare account; with a single account wrangler works it out |
-
-To deploy by hand instead — or before the secret exists:
+To deploy by hand instead:
 
 ```sh
+npx wrangler login   # one-off, opens a browser
 npm run deploy
 ```
 
-Migrations are not run by the workflow. They're one-time and ordered, and re-running them on
-every push would fail the job on a duplicate column. Run them yourself as below; the deployed
-app checks `/api/health` and shows a banner naming any it's still missing.
+Migrations are never run by a deploy. They're one-time and ordered, and re-running them would
+fail on a duplicate column. Run them as below; the deployed app checks `/api/health` and shows
+a banner naming any it's still missing.
 
 ### Database migrations
 

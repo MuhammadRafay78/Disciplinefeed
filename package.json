@@ -9,7 +9,9 @@
     "db:init:local": "wrangler d1 execute disciplinefeed-db --local --file=./schema.sql",
     "db:init:remote": "wrangler d1 execute disciplinefeed-db --remote --file=./schema.sql",
     "typecheck": "tsc --noEmit",
-    "test": "node --disable-warning=ExperimentalWarning --test \"test/*.test.ts\"",
+    "test": "npm run test:unit && npm run test:worker",
+    "test:unit": "node --disable-warning=ExperimentalWarning --test \"test/*.test.ts\"",
+    "test:worker": "vitest run",
     "check:client": "node --check public/app.js && node --check public/sw.js && node --check public/prefs.js"
   },
   "dependencies": {
@@ -17,8 +19,10 @@
     "hono": "^4.6.14"
   },
   "devDependencies": {
+    "@cloudflare/vitest-pool-workers": "^0.5.40",
     "@cloudflare/workers-types": "^4.20241127.0",
     "typescript": "^5.7.2",
+    "vitest": "^2.1.9",
     "wrangler": "^3.99.0"
   }
 }
